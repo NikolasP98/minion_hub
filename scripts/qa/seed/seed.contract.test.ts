@@ -22,6 +22,7 @@ import { MODULES } from '../../../src/server/services/rbac.service';
 import { templateCaps } from '../../../src/server/services/role-templates';
 import { GRANT_HALF_USED, GRANT_EXHAUSTED } from './pos';
 import { CHAIN_INVOICE_ID } from './stock';
+import { DRAFT_TOOL_CODE, LIVE_TOOL_CODE, TOOL_WITH_DRAFT } from './built-tools';
 import {
   ORG_BUSINESS,
   ORG_PERSONAL,
@@ -41,6 +42,17 @@ describe.skipIf(!dbUrl)('QA seed matrix contract', () => {
   let sql: ReturnType<typeof postgres>;
   let libsql: LibsqlClient;
   let registered: ReadonlyMap<string, RowRef>;
+
+  it('custom tool fixture has different published and draft content', async () => {
+    await expect(sql`
+      select tool.status, tool.script_code, draft.content->>'scriptCode' as draft_code
+      from built_tools as tool
+      join built_tool_drafts as draft on draft.tool_id = tool.id
+      where tool.id = ${TOOL_WITH_DRAFT}
+    `).resolves.toEqual([
+      { status: 'published', script_code: LIVE_TOOL_CODE, draft_code: DRAFT_TOOL_CODE },
+    ]);
+  });
 
   it('stock recovery seed is terminal and agrees with the released reservation', async () => {
     const rows = await sql`select i.state,j.status,a.status as accrual_status

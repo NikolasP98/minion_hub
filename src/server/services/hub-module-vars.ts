@@ -79,7 +79,7 @@ const LEGACY_MODULE_VARS = [
   {
     key: 'MINION_HUB_ACTION_TOOL_SAVE',
     path: '/api/gateway/actions/tool-save',
-    description: 'Create/update/publish a custom tool.',
+    description: 'Create or update a draft custom tool.',
   },
   {
     key: 'MINION_HUB_ACTION_BOOKING_CREATE',

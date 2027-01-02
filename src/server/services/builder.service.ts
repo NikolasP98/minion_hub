@@ -1,4 +1,6 @@
-import { eq, and, desc, inArray } from 'drizzle-orm';
+import { createHash } from 'node:crypto';
+import { error } from '@sveltejs/kit';
+import { eq, and, desc, inArray, isNotNull, or } from 'drizzle-orm';
 import {
   builtSkills,
   builtSkillTools,
@@ -12,7 +14,12 @@ import {
 } from '@minion-stack/db/pg';
 import { invalidateTags, tags } from '@minion-stack/cache';
 import { newId } from '$server/db/utils';
-import { withOrgCore } from '$server/db/with-org-core';
+import { withOrgCore, type CoreTx } from '$server/db/with-org-core';
+import {
+  builtToolDrafts,
+  type BuiltToolContent,
+  type BuiltToolRow,
+} from '$server/db/pg-built-tool-drafts-schema';
 import type { CoreCtx } from '$server/auth/core-ctx';
 import { resolveGatewayId } from '$server/services/gateway.pg.service';
 import { validateSkill } from '$lib/utils/skill-validation';
@@ -246,9 +253,7 @@ export async function updateChapter(
 }
 
 export async function deleteChapter(ctx: CoreCtx, chapterId: string) {
-  await withOrgCore(ctx, (tx) =>
-    tx.delete(builtChapters).where(eq(builtChapters.id, chapterId)),
-  );
+  await withOrgCore(ctx, (tx) => tx.delete(builtChapters).where(eq(builtChapters.id, chapterId)));
 }
 
 // ── Chapter Edges ────────────────────────────────────────────────────
@@ -435,38 +440,100 @@ export async function listBuiltTools(ctx: CoreCtx, opts?: { status?: 'draft' | '
   );
 }
 
-export async function getBuiltTool(ctx: CoreCtx, toolId: string) {
+type BuiltToolDraft = typeof builtToolDrafts.$inferSelect;
+
+function toolContent(tool: BuiltToolRow): BuiltToolContent {
+  const { name, description, scriptCode, scriptLang, envVars, validationRules, executionConfig } =
+    tool;
+  return { name, description, scriptCode, scriptLang, envVars, validationRules, executionConfig };
+}
+
+function toolRevision(tool: BuiltToolRow, draft: BuiltToolDraft | null) {
+  if (draft) return draft.revision;
+  return createHash('sha256')
+    .update(JSON.stringify([tool.id, tool.status, tool.updatedAt, toolContent(tool)]))
+    .digest('hex');
+}
+
+function toolEditorView(tool: BuiltToolRow, draft: BuiltToolDraft | null) {
+  return {
+    ...tool,
+    ...draft?.content,
+    revision: toolRevision(tool, draft),
+    hasDraft: tool.status === 'draft' || Boolean(draft?.content),
+  };
+}
+
+function toolScope(ctx: CoreCtx, toolId: string) {
+  return and(eq(builtTools.id, toolId), eq(builtTools.tenantId, ctx.tenantId));
+}
+
+export async function listBuiltToolEditorViews(ctx: CoreCtx, draftsOnly = false) {
   const rows = await withOrgCore(ctx, (tx) =>
     tx
-      .select()
+      .select({ tool: builtTools, draft: builtToolDrafts })
       .from(builtTools)
-      .where(and(eq(builtTools.id, toolId), eq(builtTools.tenantId, ctx.tenantId)))
+      .leftJoin(builtToolDrafts, eq(builtToolDrafts.toolId, builtTools.id))
+      .where(
+        and(
+          eq(builtTools.tenantId, ctx.tenantId),
+          draftsOnly
+            ? or(eq(builtTools.status, 'draft'), isNotNull(builtToolDrafts.content))
+            : undefined,
+        ),
+      )
+      .orderBy(desc(builtTools.updatedAt)),
+  );
+  return rows.map(({ tool, draft }) => toolEditorView(tool, draft));
+}
+
+export async function getBuiltTool(ctx: CoreCtx, toolId: string) {
+  const [row] = await withOrgCore(ctx, (tx) =>
+    tx
+      .select({ tool: builtTools, draft: builtToolDrafts })
+      .from(builtTools)
+      .leftJoin(builtToolDrafts, eq(builtToolDrafts.toolId, builtTools.id))
+      .where(toolScope(ctx, toolId))
       .limit(1),
   );
-  return rows[0] ?? null;
+  return row ? toolEditorView(row.tool, row.draft) : null;
+}
+
+async function lockToolRevision(tx: CoreTx, ctx: CoreCtx, toolId: string, revision: string) {
+  // Both writes lock the parent, including tools with no draft row yet.
+  const [tool] = await tx.select().from(builtTools).where(toolScope(ctx, toolId)).for('update');
+  if (!tool) return undefined;
+
+  const [draft] = await tx.select().from(builtToolDrafts).where(eq(builtToolDrafts.toolId, toolId));
+  if (revision !== toolRevision(tool, draft ?? null)) {
+    throw error(409, 'Tool changed. Reload the editor or read the draft again.');
+  }
+  return { tool, draft };
+}
+
+async function writeToolRevision(tx: CoreTx, toolId: string, content: BuiltToolContent | null) {
+  const revision = newId();
+  await tx
+    .insert(builtToolDrafts)
+    .values({ toolId, revision, content })
+    .onConflictDoUpdate({ target: builtToolDrafts.toolId, set: { revision, content } });
+  return revision;
 }
 
 export async function updateBuiltTool(
   ctx: CoreCtx,
   toolId: string,
-  data: Partial<{
-    name: string;
-    description: string;
-    scriptCode: string;
-    scriptLang: 'javascript' | 'python' | 'bash';
-    envVars: string;
-    validationRules: string;
-    executionConfig: string;
-  }>,
+  changes: Partial<BuiltToolContent>,
+  revision: string,
 ) {
-  await withOrgCore(ctx, (tx) =>
-    tx
-      .update(builtTools)
-      .set({ ...data, updatedAt: new Date() })
-      .where(and(eq(builtTools.id, toolId), eq(builtTools.tenantId, ctx.tenantId))),
-  );
-  // Drop the cached tools list (GET /api/builder/tools) so the edit shows up.
-  await invalidateTags(tags.tenantDomain(ctx.tenantId, 'builder'));
+  const result = await withOrgCore(ctx, async (tx) => {
+    const state = await lockToolRevision(tx, ctx, toolId, revision);
+    if (!state) return undefined;
+    const content = { ...(state.draft?.content ?? toolContent(state.tool)), ...changes };
+    return { revision: await writeToolRevision(tx, toolId, content), hasDraft: true };
+  });
+  if (result) await invalidateTags(tags.tenantDomain(ctx.tenantId, 'builder'));
+  return result;
 }
 
 export async function deleteBuiltTool(ctx: CoreCtx, toolId: string) {
@@ -478,15 +545,28 @@ export async function deleteBuiltTool(ctx: CoreCtx, toolId: string) {
   await invalidateTags(tags.tenantDomain(ctx.tenantId, 'builder'));
 }
 
-export async function publishBuiltTool(ctx: CoreCtx, toolId: string) {
-  const now = new Date();
-  await withOrgCore(ctx, (tx) =>
-    tx
+export async function publishBuiltTool(ctx: CoreCtx, toolId: string, revision: string) {
+  const result = await withOrgCore(ctx, async (tx) => {
+    const state = await lockToolRevision(tx, ctx, toolId, revision);
+    if (!state) return undefined;
+    if (state.tool.status === 'published' && !state.draft?.content) {
+      return { revision, hasDraft: false };
+    }
+
+    const now = new Date();
+    await tx
       .update(builtTools)
-      .set({ status: 'published', publishedAt: now, updatedAt: now })
-      .where(and(eq(builtTools.id, toolId), eq(builtTools.tenantId, ctx.tenantId))),
-  );
-  await invalidateTags(tags.tenantDomain(ctx.tenantId, 'builder'));
+      .set({
+        ...state.draft?.content,
+        status: 'published',
+        publishedAt: now,
+        updatedAt: now,
+      })
+      .where(toolScope(ctx, toolId));
+    return { revision: await writeToolRevision(tx, toolId, null), hasDraft: false };
+  });
+  if (result) await invalidateTags(tags.tenantDomain(ctx.tenantId, 'builder'));
+  return result;
 }
 
 // ── Agent Built Skills (gateway agent → built skill mapping) ─────────

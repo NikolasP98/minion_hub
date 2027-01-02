@@ -41,6 +41,8 @@
 
   interface Props {
     isAdmin: boolean;
+    canEdit: boolean;
+    hasDraft: boolean;
     isGatewayTool: boolean;
     gatewayTool: ToolStatusEntry | null;
     name: string;
@@ -63,6 +65,8 @@
 
   let {
     isAdmin,
+    canEdit,
+    hasDraft,
     isGatewayTool,
     gatewayTool,
     name = $bindable(),
@@ -94,7 +98,7 @@
 
     <div class="toolbar-identity">
       <Wrench size={iconSizes.md} class="tool-icon" />
-      {#if isGatewayTool || !isAdmin}
+      {#if isGatewayTool || !canEdit}
         <span class="name-inline-ro">{name}</span>
       {:else}
         <input
@@ -108,11 +112,14 @@
       <span class="status-badge {status}">
         {status}
       </span>
+      {#if !isGatewayTool && hasDraft && status === 'published'}
+        <span class="status-badge draft">draft</span>
+      {/if}
       <span class="toolbar-source"
         >{isGatewayTool ? m.builder_gatewaySource() : m.builder_customSource()}</span
       >
 
-      {#if !isGatewayTool && isAdmin}
+      {#if !isGatewayTool && canEdit}
         <div class="toolbar-divider"></div>
         <div class="perm-picker">
           <Select
@@ -168,7 +175,7 @@
       {/if}
     {:else}
       <!-- Custom builder tool: IDE toolbar -->
-      {#if isAdmin}
+      {#if canEdit}
         <!-- Language Selector -->
         <div class="lang-selector">
           {#each langOptions as lang (lang.id)}
@@ -185,20 +192,22 @@
 
         <div class="toolbar-divider"></div>
 
-        <!-- Run Button -->
-        <Button
-          variant="ghost"
-          type="button"
-          class="toolbar-btn run"
-          onclick={onRunTool}
-          loading={running}
-          title={m.builder_runScript()}
-        >
-          <Play size={iconSizes.sm} />
-          <span class="hidden-sm">{m.builder_run()}</span>
-        </Button>
+        {#if isAdmin}
+          <!-- Run Button -->
+          <Button
+            variant="ghost"
+            type="button"
+            class="toolbar-btn run"
+            onclick={onRunTool}
+            loading={running}
+            title={m.builder_runScript()}
+          >
+            <Play size={iconSizes.sm} />
+            <span class="hidden-sm">{m.builder_run()}</span>
+          </Button>
 
-        <div class="toolbar-divider"></div>
+          <div class="toolbar-divider"></div>
+        {/if}
 
         <!-- Save Indicator -->
         <span
@@ -221,20 +230,23 @@
           {/if}
         </span>
 
-        <!-- Publish Button -->
-        <Button
-          variant="ghost"
-          type="button"
-          class="toolbar-btn {status === 'published' ? 'published' : 'primary'}"
-          onclick={onPublishTool}
-          loading={publishing}
-          title={status === 'published' ? m.builder_republishLatest() : m.builder_publishTool()}
-        >
-          <Upload size={iconSizes.sm} />
-          <span class="hidden-sm"
-            >{status === 'published' ? m.builder_republish() : m.builder_publish()}</span
+        {#if isAdmin}
+          <!-- Publish Button -->
+          <Button
+            variant="ghost"
+            type="button"
+            class="toolbar-btn {status === 'published' ? 'published' : 'primary'}"
+            onclick={onPublishTool}
+            loading={publishing}
+            disabled={!hasDraft || saving || dirty}
+            title={status === 'published' ? m.builder_republishLatest() : m.builder_publishTool()}
           >
-        </Button>
+            <Upload size={iconSizes.sm} />
+            <span class="hidden-sm"
+              >{status === 'published' ? m.builder_republish() : m.builder_publish()}</span
+            >
+          </Button>
+        {/if}
       {:else}
         <span class="toolbar-source">{scriptLang}</span>
       {/if}

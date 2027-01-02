@@ -6,6 +6,7 @@
   import { sendRequest } from '$lib/services/gateway.svelte';
   import { createDebouncer } from '$lib/pacer/index.svelte';
   import { isAdmin as hubIsAdmin } from '$lib/state/features/user.svelte';
+  import { canAct } from '$lib/access/can.svelte';
   import type { ToolStatusEntry, ToolsStatusReport } from '$lib/types/tools';
   import * as m from '$lib/paraglide/messages';
   import { appLocale } from '$lib/utils/format';
@@ -19,6 +20,7 @@
   import { gatewayMethodAllowed } from '$lib/services/gateway/platform-admin-methods';
 
   const isAdmin = $derived(hubIsAdmin.value);
+  const canEdit = $derived(isAdmin || canAct('tools', 'manage'));
 
   const toolId = $derived(page.params.id);
 
@@ -40,6 +42,8 @@
   let scriptLang = $state<'javascript' | 'python' | 'bash'>('javascript');
   let envVars = $state<Array<{ key: string; value: string; revealed: boolean }>>([]);
   let status = $state<'draft' | 'published'>('draft');
+  let revision = $state('');
+  let hasDraft = $state(false);
   let loading = $state(true);
   let saving = $state(false);
   let dirty = $state(false);
@@ -48,9 +52,7 @@
   const autoSave = createDebouncer(() => saveTool(), { wait: 2000 });
 
   // ── Permission (module + action) ────────────────────────────────────
-  // Stored inside builtTools.executionConfig JSON under `permission` — no
-  // dedicated column exists, and this JSON blob already round-trips through
-  // the PUT save path, so reuse it rather than adding a migration.
+  // The draft and published execution config use the same permission shape.
   let executionConfigRaw = $state<Record<string, unknown>>({});
   let permModule = $state('');
   let permAction = $state<'view' | 'create' | 'edit' | 'delete' | 'export' | 'manage'>('view');
@@ -122,38 +124,48 @@ echo "{\\"ok\\": true, \\"input\\": \\"\${MINION_TOOL_INPUT}\\"}"
 
   // ── Actions ─────────────────────────────────────────────────────────
   function scheduleSave() {
-    if (isGatewayTool) return;
+    if (!canEdit || !revision || isGatewayTool) return;
     dirty = true;
     autoSave.run();
   }
 
+  function draftFields() {
+    const executionConfig = { ...executionConfigRaw };
+    if (permModule) {
+      executionConfig.permission = { module: permModule, action: permAction };
+    } else {
+      delete executionConfig.permission;
+    }
+    const env = Object.fromEntries(envVars.filter((v) => v.key).map((v) => [v.key, v.value]));
+    return {
+      name,
+      description,
+      scriptCode,
+      scriptLang,
+      envVars: JSON.stringify(env),
+      executionConfig: JSON.stringify(executionConfig),
+    };
+  }
+
   async function saveTool() {
+    if (!canEdit || !revision || !dirty || saving || publishing) return;
+    const fields = draftFields();
     saving = true;
     operationError = null;
     try {
-      const envObj: Record<string, string> = {};
-      for (const v of envVars) {
-        if (v.key) envObj[v.key] = v.value;
-      }
-      const executionConfig = { ...executionConfigRaw };
-      if (permModule) {
-        executionConfig.permission = { module: permModule, action: permAction };
-      } else {
-        delete executionConfig.permission;
-      }
-      await fetchJson<{ ok: boolean }>(`/api/builder/tools/${recordPathSegment(toolId)}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          name,
-          description,
-          scriptCode,
-          scriptLang,
-          envVars: JSON.stringify(envObj),
-          executionConfig: JSON.stringify(executionConfig),
-        }),
-      });
-      dirty = false;
+      const saved = await fetchJson<{ revision?: string; hasDraft: boolean }>(
+        `/api/builder/tools/${recordPathSegment(toolId)}`,
+        {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ...fields, revision }),
+        },
+      );
+      if (!saved.revision) throw new Error(m.tools_notFound());
+      revision = saved.revision;
+      hasDraft = saved.hasDraft;
+      dirty = JSON.stringify(draftFields()) !== JSON.stringify(fields);
+      if (dirty) autoSave.run();
     } catch (e) {
       console.error('[tool-editor] Save failed:', e);
       operationError = e instanceof Error ? e.message : m.common_error();
@@ -163,21 +175,24 @@ echo "{\\"ok\\": true, \\"input\\": \\"\${MINION_TOOL_INPUT}\\"}"
   }
 
   async function publishTool() {
-    if (dirty) await saveTool();
-    if (dirty) return;
+    if (!isAdmin || !revision || !hasDraft || dirty || saving || publishing) return;
     publishing = true;
     operationError = null;
     try {
-      await fetchJson<{ ok: boolean }>(`/api/builder/tools/${recordPathSegment(toolId)}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'publish' }),
-      });
+      const published = await fetchJson<{ revision: string; hasDraft: boolean }>(
+        `/api/builder/tools/${recordPathSegment(toolId)}`,
+        {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'publish', revision }),
+        },
+      );
+      revision = published.revision;
+      hasDraft = published.hasDraft;
       status = 'published';
-      // Nudge the gateway to pick the tool up on its next turn. Fire-and-forget:
-      // a stale local gateway (pre-restart) may not know this RPC yet — that's fine,
-      // the gateway's own TTL-based custom-tools poll will catch it either way.
+      // The gateway also refreshes its published tool list on its next TTL poll.
       if (gatewayMethodAllowed('tools.reload')) sendRequest('tools.reload').catch(() => {});
+      if (dirty) autoSave.run();
     } catch (e) {
       console.error('[tool-editor] Publish failed:', e);
       operationError = e instanceof Error ? e.message : m.common_error();
@@ -324,6 +339,8 @@ echo "{\\"ok\\": true, \\"input\\": \\"\${MINION_TOOL_INPUT}\\"}"
         scriptLang = tool.scriptLang ?? 'javascript';
         scriptCode = tool.scriptCode ?? defaultCode[scriptLang];
         status = tool.status ?? 'draft';
+        revision = tool.revision;
+        hasDraft = tool.hasDraft;
         // Parse envVars JSON into key/value array
         try {
           const parsed = JSON.parse(tool.envVars || '{}');
@@ -389,18 +406,6 @@ echo "{\\"ok\\": true, \\"input\\": \\"\${MINION_TOOL_INPUT}\\"}"
       .catch(() => {});
   });
   onDestroy(() => autoSave.flush());
-
-  // ── Auto-save on field changes ──────────────────────────────────────
-  $effect(() => {
-    void name;
-    void description;
-    void scriptCode;
-    void scriptLang;
-    void envVars;
-    void permModule;
-    void permAction;
-    if (!loading && !isGatewayTool && !notFound) scheduleSave();
-  });
 </script>
 
 <div class="tool-editor-page">
@@ -414,6 +419,8 @@ echo "{\\"ok\\": true, \\"input\\": \\"\${MINION_TOOL_INPUT}\\"}"
   {:else}
     <EditorToolbar
       {isAdmin}
+      {canEdit}
+      {hasDraft}
       {isGatewayTool}
       {gatewayTool}
       bind:name
@@ -475,7 +482,7 @@ echo "{\\"ok\\": true, \\"input\\": \\"\${MINION_TOOL_INPUT}\\"}"
           {defaultCode}
           bind:envVars
           {envVarsExpanded}
-          {isAdmin}
+          {canEdit}
           {variablesData}
           {schemaCatalog}
           onCodeChange={scheduleSave}

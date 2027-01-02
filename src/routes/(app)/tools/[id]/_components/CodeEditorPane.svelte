@@ -32,7 +32,7 @@
     defaultCode: Record<string, string>;
     envVars: EnvVar[];
     envVarsExpanded: boolean;
-    isAdmin: boolean;
+    canEdit: boolean;
     variablesData: VariablesData;
     schemaCatalog: SchemaCatalog;
     onCodeChange: () => void;
@@ -48,7 +48,7 @@
     defaultCode,
     envVars = $bindable(),
     envVarsExpanded,
-    isAdmin,
+    canEdit,
     variablesData,
     schemaCatalog,
     onCodeChange,
@@ -92,7 +92,7 @@
     <CodeMirrorEditor
       bind:value={scriptCode}
       lang={scriptLang}
-      readonly={!isAdmin}
+      readonly={!canEdit}
       placeholder={defaultCode[scriptLang]}
       {completionData}
       onChange={onCodeChange}
@@ -180,6 +180,7 @@
                 class="env-key"
                 bind:value={envVar.key}
                 placeholder="KEY"
+                readonly={!canEdit}
                 oninput={onCodeChange}
               />
               <span class="env-eq">=</span>
@@ -190,6 +191,7 @@
                     class="env-value"
                     bind:value={envVar.value}
                     placeholder="value"
+                    readonly={!canEdit}
                     oninput={onCodeChange}
                   />
                 {:else}
@@ -198,6 +200,7 @@
                     class="env-value"
                     bind:value={envVar.value}
                     placeholder="value"
+                    readonly={!canEdit}
                     oninput={onCodeChange}
                   />
                 {/if}
@@ -219,6 +222,7 @@
                 variant="ghost"
                 type="button"
                 class="env-remove"
+                disabled={!canEdit}
                 onclick={() => onRemoveEnvVar(i)}
                 title="Remove variable"
               >
@@ -226,7 +230,13 @@
               </Button>
             </div>
           {/each}
-          <Button variant="ghost" type="button" class="env-add" onclick={onAddEnvVar}>
+          <Button
+            variant="ghost"
+            type="button"
+            class="env-add"
+            disabled={!canEdit}
+            onclick={onAddEnvVar}
+          >
             <Plus size={iconSizes.xs} />
             <span>{m.builder_addVariable()}</span>
           </Button>

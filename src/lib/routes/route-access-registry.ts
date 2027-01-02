@@ -160,6 +160,7 @@ export const ROUTE_ACCESS_POLICY_OVERRIDES: Readonly<Record<string, RouteAccessP
   // HR tabs (roster, availability, time off, holidays) — spec O3 decision; the
   // Members & access tab is gated client-side by users.manage.
   '/team': 'permission:scheduling:view',
+  '/tools/[id]': 'permission:tools:view',
   '/users/join-requests': 'org-capability:users:manage',
 };
 

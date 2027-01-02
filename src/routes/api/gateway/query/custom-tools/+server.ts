@@ -2,18 +2,18 @@ import type { RequestHandler } from '@sveltejs/kit';
 import { json, error } from '@sveltejs/kit';
 import { getCoreDb } from '$server/db/pg-client';
 import { resolveAssistantPrincipal } from '$server/auth/assistant-principal';
-import { listBuiltTools } from '$server/services/builder.service';
+import { listBuiltToolEditorViews, listBuiltTools } from '$server/services/builder.service';
 import type { CoreCtx } from '$server/auth/core-ctx';
 import type { Module, PermAction } from '$server/services/rbac.service';
 
 function safeJsonObject(raw: unknown): Record<string, unknown> {
-	if (typeof raw !== 'string' || !raw.trim()) return {};
-	try {
-		const parsed = JSON.parse(raw);
-		return parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : {};
-	} catch {
-		return {};
-	}
+  if (typeof raw !== 'string' || !raw.trim()) return {};
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : {};
+  } catch {
+    return {};
+  }
 }
 
 /**
@@ -37,37 +37,41 @@ function safeJsonObject(raw: unknown): Record<string, unknown> {
  * concern, and it avoids a schema migration (see WP-2 report).
  */
 export const GET: RequestHandler = async ({ locals, url }) => {
-	const statusParam = url.searchParams.get('status');
-	const wantsDrafts = statusParam === 'all' || statusParam === 'draft';
+  const statusParam = url.searchParams.get('status');
+  const wantsDrafts = statusParam === 'all' || statusParam === 'draft';
 
-	const { orgId, principalId, capabilities } = await resolveAssistantPrincipal(locals, url);
-	if (wantsDrafts && !capabilities.can('tools', 'view')) {
-		throw error(403, "Your role does not permit 'view' on tools.");
-	}
-	const ctx: CoreCtx = { db: getCoreDb(), tenantId: orgId, profileId: principalId };
+  const { orgId, principalId, capabilities } = await resolveAssistantPrincipal(locals, url);
+  if (wantsDrafts && !capabilities.can('tools', 'view')) {
+    throw error(403, "Your role does not permit 'view' on tools.");
+  }
+  const ctx: CoreCtx = { db: getCoreDb(), tenantId: orgId, profileId: principalId };
 
-	const listOpts = statusParam === 'all' ? undefined : { status: statusParam === 'draft' ? ('draft' as const) : ('published' as const) };
-	const rows = await listBuiltTools(ctx, listOpts);
-	const tools = rows.map((row) => {
-		const executionConfig = safeJsonObject(row.executionConfig);
-		const rawPermission = executionConfig.permission as
-			| { module?: unknown; action?: unknown }
-			| undefined;
-		const permission =
-			rawPermission && typeof rawPermission.module === 'string' && typeof rawPermission.action === 'string'
-				? { module: rawPermission.module as Module, action: rawPermission.action as PermAction }
-				: null;
-		return {
-			id: row.id,
-			name: row.name,
-			description: row.description ?? '',
-			scriptLang: row.scriptLang,
-			scriptCode: row.scriptCode ?? '',
-			envVars: safeJsonObject(row.envVars),
-			permission,
-			status: row.status,
-		};
-	});
+  const rows = wantsDrafts
+    ? await listBuiltToolEditorViews(ctx, statusParam === 'draft')
+    : await listBuiltTools(ctx, { status: 'published' });
+  const tools = rows.map((row) => {
+    const executionConfig = safeJsonObject(row.executionConfig);
+    const rawPermission = executionConfig.permission as
+      { module?: unknown; action?: unknown } | undefined;
+    const permission =
+      rawPermission &&
+      typeof rawPermission.module === 'string' &&
+      typeof rawPermission.action === 'string'
+        ? { module: rawPermission.module as Module, action: rawPermission.action as PermAction }
+        : null;
+    return {
+      id: row.id,
+      name: row.name,
+      description: row.description ?? '',
+      scriptLang: row.scriptLang,
+      scriptCode: row.scriptCode ?? '',
+      envVars: safeJsonObject(row.envVars),
+      permission,
+      status: row.status,
+      ...('revision' in row &&
+        'hasDraft' in row && { revision: row.revision, hasDraft: row.hasDraft }),
+    };
+  });
 
-	return json({ tools });
+  return json({ tools });
 };

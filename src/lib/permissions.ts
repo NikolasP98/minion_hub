@@ -93,6 +93,7 @@ export const PLATFORM_VIEW_PERMISSIONS = [
   'flows:view',
   'marketplace:view',
   'reliability:view',
+  'tools:view',
   'workspace:view',
 ] as const;
 
@@ -168,6 +169,7 @@ export const PERMISSIONS = [
   ...BUSINESS_PERMISSIONS,
   ...PLATFORM_VIEW_PERMISSIONS,
   ...WORKSPACE_ACTION_PERMISSIONS,
+  'tools:manage',
   ...FLOW_WRITE_ACTIONS.map((action) => `flows:${action}` as const),
   ...SUBRESOURCE_VIEW_PERMISSIONS,
   ...MODULE_PERMISSIONS,
