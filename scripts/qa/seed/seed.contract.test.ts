@@ -45,7 +45,8 @@ describe.skipIf(!dbUrl)('QA seed matrix contract', () => {
 
   it('the global release notice links to its seeded changelog entry', async () => {
     const [release] = await sql`select version from app_releases where id = ${RELEASE_QA}`;
-    const [notice] = await sql`select scope, href from app_notifications where id = ${NOTIF_GLOBAL}`;
+    const [notice] =
+      await sql`select scope, href from app_notifications where id = ${NOTIF_GLOBAL}`;
     expect(release?.version).toBe('hub-v2026.10.10');
     expect(notice).toEqual({ scope: 'global', href: `/changelog#${release.version}` });
   });
