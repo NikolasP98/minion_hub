@@ -372,6 +372,33 @@ describe('entitlement skips (spec 043)', () => {
   });
 });
 
+describe('global tick admission', () => {
+  it.each(['no handler', 'Pulse handlers'] as const)(
+    'reaches a newer job behind 20 older ones it must not run (%s loaded)',
+    async (loaded) => {
+      const pulse = vi.fn(async () => ({ done: true }));
+      const older = loaded === 'no handler' ? 'retired-fixture' : 'pulse_dispatch';
+      if (loaded === 'Pulse handlers')
+        registerJobHandler({ type: older, pulseRetry: true, advance: pulse });
+      await client.query(
+        `INSERT INTO bg_jobs (id, tenant_id, type, created_at, updated_at)
+         SELECT 'older-' || n, 'tenant-a', $1, n, n FROM generate_series(1, 20) n`,
+        [older],
+      );
+      registerJobHandler({ type, advance: async () => ({ done: true }) });
+      const id = await seed();
+      expect(await runTick(5_000)).toEqual({ advanced: 1 });
+      expect((await row(id)).status).toBe('done');
+      expect(pulse).not.toHaveBeenCalled();
+      const left = await client.query(
+        `SELECT id FROM bg_jobs WHERE type=$1 AND status='queued' AND lease_generation=0`,
+        [older],
+      );
+      expect(left.rows).toHaveLength(20);
+    },
+  );
+});
+
 // Quiescing is deliberately irreversible within a worker process; keep this last.
 it('drains late lease-lost callbacks and admitted progress while preserving new queued intent', async () => {
   vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });

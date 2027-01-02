@@ -34,6 +34,7 @@ const call = (qs = '') =>
 
 beforeEach(() => {
   vi.clearAllMocks();
+  h.runTick.mockResolvedValue({ advanced: 0 });
   h.inbox.mockResolvedValue([]);
   h.followUps.mockResolvedValue({ orgs: 1, sent: 1, failed: 0, skipped: 0, held: 0, errors: 0 });
   h.reap.mockResolvedValue({ reminders: 1, followups: 0, emissions: 2 });
@@ -109,7 +110,7 @@ describe('GET /api/jobs/tick — heartbeat (review finding 7)', () => {
     vi.unstubAllGlobals();
   });
 
-  it('pings once after a tick where nothing reported an error', async () => {
+  it('pings once after a tick where nothing failed', async () => {
     const res = await call('?jobs=1');
     expect(res.status).toBe(200);
     expect(fetchMock).toHaveBeenCalledTimes(1);
@@ -124,10 +125,54 @@ describe('GET /api/jobs/tick — heartbeat (review finding 7)', () => {
     err.mockRestore();
   });
 
-  it('does not ping when one org failed inside a sweep', async () => {
-    h.inbox.mockResolvedValue([{ orgId: 'org-1', created: 0, error: 'timeout' }]);
-    await call();
+  const org = (orgId: string, rest = {}) => ({
+    orgId,
+    ok: true,
+    upserted: 0,
+    resolved: 0,
+    ...rest,
+  });
+  const brokenRule = { ok: false, failedRules: ['client.birthday'] };
+  const sweep = { orgs: 2, sent: 0, failed: 0, skipped: 0, held: 0, errors: 0 };
+
+  it.each([
+    [
+      'one rule failed in one org',
+      () => h.inbox.mockResolvedValue([org('a', brokenRule), org('b')]),
+    ],
+    ['one rule failed in the only org', () => h.inbox.mockResolvedValue([org('a', brokenRule)])],
+    [
+      'one of two orgs failed',
+      () => h.inbox.mockResolvedValue([org('a', { error: 'x' }), org('b')]),
+    ],
+    [
+      'one of two follow-up orgs failed',
+      () => h.followUps.mockResolvedValue({ ...sweep, errors: 1 }),
+    ],
+  ])('still pings when %s, and keeps it in the answer', async (_name, arrange) => {
+    arrange();
+    const body = await (await call()).json();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(body)).toMatch(
+      /"failedRules":\["client.birthday"\]|"error":"x"|"errors":1/,
+    );
+  });
+
+  it.each([
+    [
+      'inbox',
+      () => h.inbox.mockResolvedValue([org('a', { error: 'x' }), org('b', { error: 'x' })]),
+    ],
+    ['followUps', () => h.followUps.mockResolvedValue({ ...sweep, errors: 2 })],
+    ['bookingLifecycle', () => h.bookingLifecycle.mockResolvedValue([{ orgId: 'a', error: 'x' }])],
+  ])('does not ping when every org failed in %s, and logs the lane', async (lane, arrange) => {
+    arrange();
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const body = await (await call()).json();
+    expect(body.staleSends.reminders).toBe(1);
     expect(fetchMock).not.toHaveBeenCalled();
+    expect(log).toHaveBeenCalledWith('[jobs/tick] heartbeat withheld, failed:', lane);
+    log.mockRestore();
   });
 
   it('does not ping, and does not fail, when the variable is unset', async () => {

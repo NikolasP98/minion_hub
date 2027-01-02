@@ -477,18 +477,22 @@ async function advanceAdmittedJob(
   }
 }
 
-/** Cron entrypoint: advance every resumable job within an overall budget. */
+/** Cron entrypoint: advance every resumable job with a global handler within an overall budget. */
 export async function runTick(
   budgetMs = 50_000,
 ): Promise<{ advanced: number; skippedByEntitlement?: number }> {
   if (quiescing) return { advanced: 0 };
   const db = getCoreDb();
   const now = Date.now();
+  // Only what this run may advance, before the limit: a type without a handler would fill every
+  // page and block the rest. Pulse has its own tick with an owner and a budget.
+  const handledTypes = [...handlers.values()].filter((h) => !h.pulseRetry).map((h) => h.type);
   const resumable = await db
     .select({ id: bgJobs.id })
     .from(bgJobs)
     .where(
       and(
+        inArray(bgJobs.type, handledTypes),
         or(sql`${bgJobs.nextAttemptAt} is null`, lte(bgJobs.nextAttemptAt, now)),
         or(
           eq(bgJobs.status, 'queued'),

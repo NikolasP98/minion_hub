@@ -21,6 +21,9 @@ export interface EvaluateOrgResult {
   /** Rows newly inserted this tick; drafts whose dedupe key already exists are not counted. */
   upserted: number;
   resolved: number;
+  /** Rules that threw. The others still ran, so this alone is not a failed evaluation. */
+  failedRules?: string[];
+  /** Nothing could be evaluated for this org. */
   error?: string;
 }
 
@@ -30,6 +33,7 @@ export interface EvaluateOrgResult {
 async function evaluateOrg(ctx: CoreCtx, now: Date): Promise<EvaluateOrgResult> {
   let upserted = 0;
   let resolved = 0;
+  const failed: string[] = [];
   try {
     for (const rule of INBOX_RULES) {
       try {
@@ -41,9 +45,17 @@ async function evaluateOrg(ctx: CoreCtx, now: Date): Promise<EvaluateOrgResult> 
         }
       } catch (err) {
         console.error('[inbox-evaluate] rule failed', ctx.tenantId, rule.key, err);
+        failed.push(rule.key);
       }
     }
-    return { orgId: ctx.tenantId, ok: true, upserted, resolved };
+    return {
+      orgId: ctx.tenantId,
+      ok: failed.length === 0,
+      upserted,
+      resolved,
+      ...(failed.length ? { failedRules: failed } : {}),
+      ...(failed.length === INBOX_RULES.length ? { error: 'all_rules_failed' } : {}),
+    };
   } catch (err) {
     console.error('[inbox-evaluate] org failed', ctx.tenantId, err);
     return {
