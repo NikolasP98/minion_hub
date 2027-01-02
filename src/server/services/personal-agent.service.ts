@@ -1,8 +1,9 @@
 import { eq, and, inArray, lt, sql } from 'drizzle-orm';
 import { error as httpError } from '@sveltejs/kit';
-import { personalAgents, profiles } from '@minion-stack/db/pg';
+import { gateway, personalAgents, profiles } from '@minion-stack/db/pg';
 import { newId } from '$server/db/utils';
 import { getDb } from '$server/db/client';
+import { getCoreDb } from '$server/db/pg-client';
 import { assignAgentToUser } from './user-agents.service';
 import { resolveGatewayId, resolveServerId } from '$server/services/gateway.pg.service';
 import type { CoreCtx } from '$server/auth/core-ctx';
@@ -169,6 +170,33 @@ export async function getPersonalAgent(
     .limit(1);
 
   return rows[0] ? reshape(rows[0], userId) : null;
+}
+
+/**
+ * The stored agent id of this profile's personal assistant, or null. Never derive
+ * it as `personal-<userId>`: legacy rows keep a different id (spec 117 A7).
+ */
+export async function getBoundPersonalAssistant(
+  profileId: string,
+  orgId: string,
+  serverId?: string,
+): Promise<{ agentId: string; gatewayUrl: string; gatewayId: string } | null> {
+  const gatewayId = serverId ? await resolveGatewayId(serverId) : null;
+  if (serverId && !gatewayId) return null;
+  const [row] = await getCoreDb()
+    .select({ agentId: personalAgents.agentId, gatewayUrl: gateway.url, gatewayId: gateway.id })
+    .from(personalAgents)
+    .innerJoin(gateway, eq(gateway.id, personalAgents.gatewayId))
+    .where(
+      and(
+        eq(personalAgents.profileId, profileId),
+        eq(personalAgents.provisioningStatus, 'active'),
+        eq(gateway.orgId, orgId),
+        gatewayId ? eq(gateway.id, gatewayId) : undefined,
+      ),
+    )
+    .limit(1);
+  return row ?? null;
 }
 
 export async function updatePersonalAgent(
