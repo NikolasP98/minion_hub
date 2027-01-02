@@ -12,6 +12,7 @@ import {
 import { withOrgCore, type CoreTx } from '$server/db/with-org-core';
 import { nextSerialId } from './naming-series';
 import {
+  holdsTeamRole,
   resolveFreshOperatorCapabilitiesForWriteInTransaction,
   resolveFreshCapabilitiesReadOnlyInTransaction,
 } from './rbac.service';
@@ -198,7 +199,7 @@ export async function registerHistoricalStockCount(ctx: CoreCtx, entryId: string
         : resolveFreshCapabilitiesReadOnlyInTransaction
     )(tx, orgId, profileId);
     if (
-      authority.membershipRole !== 'owner' ||
+      !holdsTeamRole(authority, 'owner') ||
       authority.roles.join(',') !== authority.realRoles.join(',')
     )
       throw new Error(

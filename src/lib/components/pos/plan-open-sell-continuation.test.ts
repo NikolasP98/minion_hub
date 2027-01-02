@@ -241,8 +241,19 @@ describe('projection-backed synthetic plan cart reload', () => {
     ).toEqual({ status: 'needs-plan', rows: [row] });
   });
 
+  it('restores an instalment saved without its plan balance at the current one', () => {
+    const restored = projectStoredSellCart({
+      rows: freezePlanCart([planLine()]),
+      sellables: [sellable()],
+      expectedPartyId: 'party-1',
+      projection: projection(),
+    });
+
+    expect(restored).toMatchObject({ status: 'ready', lines: [{ planRemaining: 25 }] });
+  });
+
   it('restores the exact instalment after the operation slot is gone', () => {
-    const rows = freezePlanCart([planLine()]);
+    const rows = freezePlanCart([{ ...planLine(), planRemaining: 25 }]);
     const restored = projectStoredSellCart({
       rows,
       sellables: [sellable()],

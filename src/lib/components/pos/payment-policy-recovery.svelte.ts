@@ -220,7 +220,9 @@ export async function runPaymentPolicyTicketAttempt<T>(options: {
     if (
       options.refreshPlanBalance &&
       error instanceof PosTicketRejected &&
-      (error.code === 'plan_overpayment' || error.code === 'plan_settled')
+      (error.code === 'plan_overpayment' ||
+        error.code === 'plan_settled' ||
+        error.code === 'plan_balance_changed')
     ) {
       try {
         await options.refreshPlanBalance();

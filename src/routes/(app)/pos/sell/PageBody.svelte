@@ -183,6 +183,7 @@
     holdCartPersistence: () => holdCartPersistence,
     storage: browserStorage,
     restoreFailureMessage: m.pos_plan_cart_restore_failed,
+    planChangedMessage: m.pos_plan_cart_maybe_sold,
     persistenceFailureMessage: m.pos_cart_persistence_unavailable,
     onScopeChanged: () => {
       payments = [];
@@ -919,6 +920,7 @@
         unitPrice: checkedCart.value.lines[index].unitPrice,
         discount: checkedCart.value.lines[index].discount,
         planId: line.planId ?? null,
+        planRemaining: line.planRemaining,
         redemptionId: line.redemptionId ?? null,
       })),
       payments: payments.map((payment, index) => ({

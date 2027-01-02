@@ -26,6 +26,7 @@ import { memoRequest } from '$server/db/request-memo';
 import {
   resolveFreshCapabilitiesReadOnlyInTransaction,
   resolveFreshOperatorCapabilitiesForWriteInTransaction,
+  type FreshCapabilitySnapshot,
 } from '../rbac.service';
 
 /**
@@ -310,6 +311,12 @@ export type PosSettingsPatch = Omit<Partial<PosSettings>, 'requirements' | 'meth
   requirements?: Partial<Reqs>;
 };
 
+/** "Settings: manage" in the current roles decides, not the name of the role: the rule of the CRM
+ *  settings. Owners and administrators have it unless a permission rule takes it away.
+ *  During a role preview the real and the previewed role must both allow it. */
+const isOwnerOrAdministrator = (authority: FreshCapabilitySnapshot) =>
+  authority.capabilities.can('settings', 'manage');
+
 /** Page visibility only. The mutation independently locks and rechecks authority. */
 export async function canEditBookingServiceCorrectionWindow(ctx: CoreCtx): Promise<boolean> {
   const profile = ctx.profileId;
@@ -321,7 +328,7 @@ export async function canEditBookingServiceCorrectionWindow(ctx: CoreCtx): Promi
       resolveFreshCapabilitiesReadOnlyInTransaction(t, ctx.tenantId, profile),
     );
   });
-  return authority.membershipRole === 'owner' || authority.membershipRole === 'admin';
+  return isOwnerOrAdministrator(authority);
 }
 
 export async function setPosBookingServiceCorrectionWindow(
@@ -340,7 +347,7 @@ export async function setPosBookingServiceCorrectionWindow(
       ctx.tenantId,
       profile,
     );
-    if (authority.membershipRole !== 'owner' && authority.membershipRole !== 'admin')
+    if (!isOwnerOrAdministrator(authority))
       throw new PosError('owner or administrator required', 'forbidden');
     await lockPosSettingsExclusive(tx, ctx.tenantId);
     const scope = eq(posSettings.orgId, ctx.tenantId);

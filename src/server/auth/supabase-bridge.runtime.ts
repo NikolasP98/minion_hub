@@ -6,8 +6,9 @@ import { supabaseServer } from '$server/supabase';
 import { mapProfileToUser, type BridgedUser, type ProfileRow } from './supabase-bridge.js';
 import type { OrgKind } from '$lib/org-kind';
 import {
+  loadCanonicalDirectory,
   loadCanonicalMemberships,
-  loadCanonicalProfile,
+  type CanonicalOrganizationMembership,
 } from '$server/services/canonical-directory.service';
 
 /** DB `organizations.kind` is free-text; only the two known values normalize
@@ -38,7 +39,7 @@ export async function resolveSupabaseUser(
   event: RequestEvent,
   client?: SupabaseClient,
   accessToken?: string,
-): Promise<BridgedUser | null> {
+): Promise<(BridgedUser & { memberships: CanonicalOrganizationMembership[] }) | null> {
   const supabase = client ?? supabaseServer(event);
   const { data: claimsData, error } = accessToken
     ? await supabase.auth.getClaims(accessToken)
@@ -64,7 +65,8 @@ export async function resolveSupabaseUser(
   // not PostgREST. Auth's access-token verification remains Supabase-native;
   // only the server-side directory lookup avoids turning a Data API outage into
   // a claims-only user with no role or tenant.
-  const profile = (await loadCanonicalProfile(userId)) as ProfileRow | null;
+  const directory = await loadCanonicalDirectory(userId);
+  const profile = directory.profile as ProfileRow | null;
 
   // Fall back to the Google OAuth metadata avatar when the profile row has none.
   const metadataAvatar =
@@ -72,7 +74,7 @@ export async function resolveSupabaseUser(
     (claims.user_metadata?.picture as string) ??
     null;
 
-  return mapProfileToUser(
+  const user = mapProfileToUser(
     profile
       ? { ...profile, avatar_url: profile.avatar_url ?? metadataAvatar }
       : {
@@ -87,6 +89,7 @@ export async function resolveSupabaseUser(
         },
     userId,
   );
+  return { ...user, memberships: directory.memberships };
 }
 
 /**
@@ -102,14 +105,17 @@ export async function resolveSupabaseUser(
  * explicit org selection). A removed explicit selection returns null; only a
  * missing selection defaults to the alphabetical-first organization.
  *
+ * `memberships` = the list this request already read for `supabaseId`.
+ *
  * Returns null when no authorized selection exists. Database failures throw so
  * callers cannot misclassify an infrastructure outage as an authorization fact.
  */
 export async function resolveSupabaseTenant(
   supabaseId: string,
   preferredOrgId?: string | null,
+  memberships?: CanonicalOrganizationMembership[],
 ): Promise<{ orgId: string; kind: OrgKind | null } | null> {
-  const orgs = await loadCanonicalMemberships(supabaseId);
+  const orgs = memberships ?? (await loadCanonicalMemberships(supabaseId));
   if (orgs.length === 0) return null;
   if (preferredOrgId !== null && preferredOrgId !== undefined) {
     const preferred = orgs.find((o) => o.id === preferredOrgId);

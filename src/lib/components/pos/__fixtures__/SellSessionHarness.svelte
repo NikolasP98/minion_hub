@@ -69,6 +69,7 @@
     holdCartPersistence: () => hold,
     storage: () => (storageFactory ? storageFactory() : storage),
     restoreFailureMessage: () => 'Saved plan cart could not be restored.',
+    planChangedMessage: () => 'The sale may already be recorded.',
     persistenceFailureMessage: () => 'Cart recovery storage is unavailable.',
     onScopeChanged: () => {
       activeHandoff = null;

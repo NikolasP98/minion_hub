@@ -19,6 +19,7 @@ const lineSchema = z.object({
   unitPrice: z.number().finite(),
   discount: z.number().finite().optional(),
   planId: z.string().uuid().nullable().optional(),
+  planRemaining: z.number().finite().nonnegative().optional(),
   redemptionId: z.string().uuid().nullable().optional(),
 });
 

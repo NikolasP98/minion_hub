@@ -707,19 +707,6 @@ export async function getOrgMemberRolesAll(orgId: string): Promise<Map<string, s
 }
 
 /**
- * Pure guard for `removeMemberRole`: true when stripping `roleKey` from
- * `profileId` would leave the org with zero owners. `ownerProfileIds` is every
- * profile currently holding the `owner` role in the org.
- */
-export function wouldRemoveLastOwner(
-  ownerProfileIds: string[],
-  profileId: string,
-  roleKey: string,
-): boolean {
-  return roleKey === 'owner' && ownerProfileIds.includes(profileId) && ownerProfileIds.length <= 1;
-}
-
-/**
  * Add one role to a member without disturbing their other roles (multi-role
  * assignment). No-ops if they already hold it (PK is org_id+profile_id+role_key).
  */
@@ -1071,6 +1058,16 @@ export function apiWriteCapability(
       ))
   )
     return { module: 'scheduling', action: 'create', anyOf: [{ module: 'pos', action: 'create' }] };
+  // My Work holds records of three areas; the route requires edit on the record's own area.
+  if (method === 'PATCH' && pathname === '/api/work/reassign')
+    return {
+      module: 'crm',
+      action: 'edit',
+      anyOf: [
+        { module: 'support', action: 'edit' },
+        { module: 'sales', action: 'edit' },
+      ],
+    };
   if (method === 'POST') {
     const readEndpoint = READ_POST_ENDPOINTS.find(([pattern]) => pattern.test(pathname));
     if (readEndpoint) return { module: readEndpoint[1], action: 'view' };
@@ -1128,8 +1125,32 @@ export interface FreshCapabilitySnapshot {
   capabilities: Capabilities;
   roles: string[];
   membershipRole: string | null;
+  roleModel: OrganizationRoleModel;
   realCapabilities: Capabilities;
   realRoles: string[];
+}
+
+/**
+ * Does this person hold one of these roles in Team now? During a role preview the real and the
+ * previewed roles must both hold one. In the organization role model Team has no such roles (its keys
+ * are all `custom-*`), so there the membership still says who the owner or an administrator is.
+ */
+export function holdsTeamRole(
+  who: Pick<FreshCapabilitySnapshot, 'roleModel' | 'membershipRole' | 'roles' | 'realRoles'>,
+  ...wanted: ('owner' | 'admin')[]
+): boolean {
+  if (who.roleModel === 'organization') return wanted.some((role) => role === who.membershipRole);
+  return [who.realRoles, who.roles].every((held) => wanted.some((role) => held.includes(role)));
+}
+
+/** The same owner rule for a stored member row, for the guards that keep an organization's last owner. */
+export function countsAsOwner(
+  assignedRoleKeys: readonly string[],
+  membershipRole: string | null,
+  roleModel: OrganizationRoleModel,
+): boolean {
+  const roles = resolveMemberRoleKeys(assignedRoleKeys, membershipRole, roleModel);
+  return holdsTeamRole({ roleModel, membershipRole, roles, realRoles: roles }, 'owner');
 }
 
 /** Neutral input of the shared pure composer; legacy rows and bridge rows both normalize to it. */
@@ -1182,6 +1203,7 @@ function composeFreshCapabilities(
       : realCapabilities,
     roles: effective ? simulatedRoles : roles,
     membershipRole: input.membershipRole,
+    roleModel: policy.roleModel,
     realCapabilities,
     realRoles: roles,
   };
@@ -1246,6 +1268,7 @@ export async function resolveFreshCapabilitiesInTransaction(
       capabilities: buildCapabilities([], []),
       roles: [],
       membershipRole: null,
+      roleModel: 'legacy',
       realCapabilities: buildCapabilities([], []),
       realRoles: [],
     };

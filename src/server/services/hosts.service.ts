@@ -58,11 +58,14 @@ export async function loadHostsForUser(
   const locals = ctx as App.Locals;
   const profileId = locals.user?.supabaseId ?? null;
   const orgId = locals.orgId ?? locals.tenantCtx?.tenantId ?? null;
-  let servers = await listGatewayHostsForUser(profileId, isAdmin, orgId);
   // Resolve each of the org's channels to one instance. At most two (an org has
   // at most dev+prd) and no network — `resolveChannelEndpoint` is DB-only by
   // design; the WS probe lives on the failover path, not on every page load.
-  const orgChannels = await listOrgChannels(orgId);
+  const [hosts, orgChannels] = await Promise.all([
+    listGatewayHostsForUser(profileId, isAdmin, orgId),
+    listOrgChannels(orgId),
+  ]);
+  let servers = hosts;
   // Membership implies gateway access (owner rule, see linkOrgGatewaysToUser):
   // a member missing any of the org's channels gets linked to all org gateways
   // and re-listed. No extra query on the steady state.

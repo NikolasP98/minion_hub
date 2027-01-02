@@ -4,9 +4,11 @@
  * under test is the PROJECTION (which price reaches the caller, and what
  * "unpriced" looks like), not the SQL the LEFT JOIN compiles to.
  */
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, vi, type Mock } from 'vitest';
 import { createMockDb } from '$server/test-utils/mock-db';
 import {
+  getResourceSchedule,
+  getResourceSchedules,
   listEventKinds,
   listEventTypes,
   upsertEventType,
@@ -75,6 +77,56 @@ describe('listEventTypes catalog price', () => {
 
     expect(await listEventTypes(ctx(db))).toEqual([]);
     expect(db.select).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('getResourceSchedules', () => {
+  const schedule = (n: number) => ({
+    id: `schedule-${n}`,
+    orgId: 'org-1',
+    resourceId: `staff-${n}`,
+    timezone: 'America/Lima',
+    updatedAt: new Date(n),
+  });
+  const rule = (n: number, startTime: string) => ({ scheduleId: `schedule-${n}`, startTime });
+
+  it('reads eight staff in two statements and answers in the order asked', async () => {
+    const { db, resolveSequence } = createMockDb();
+    const staff = [1, 2, 3, 4, 5, 6, 7];
+    resolveSequence([staff.map(schedule), [rule(2, '09:00'), rule(1, '08:00'), rule(2, '14:00')]]);
+
+    const rows = await getResourceSchedules(ctx(db), [
+      'staff-2',
+      'staff-none',
+      'staff-1',
+      ...staff.slice(2).map((n) => `staff-${n}`),
+    ]);
+
+    expect(rows.map((r) => r?.scheduleId ?? null).slice(0, 4)).toEqual([
+      'schedule-2',
+      null, // no schedule at all: unknown, not closed
+      'schedule-1',
+      'schedule-3',
+    ]);
+    expect(rows[0]).toMatchObject({
+      timezone: 'America/Lima',
+      updatedAt: new Date(2),
+      rules: [{ startTime: '09:00' }, { startTime: '14:00' }],
+    });
+    expect(rows[3]?.rules).toEqual([]); // a schedule without hours is not a missing schedule
+    const spies = db as unknown as Record<'select' | 'selectDistinctOn', Mock>;
+    expect(spies.selectDistinctOn.mock.calls.length + spies.select.mock.calls.length).toBe(2);
+  });
+
+  it('asks nothing for an empty team, and one person still gets one answer', async () => {
+    const { db, resolveSequence } = createMockDb();
+    expect(await getResourceSchedules(ctx(db), [])).toEqual([]);
+    resolveSequence([[schedule(1)], [rule(1, '08:00')]]);
+    expect(await getResourceSchedule(ctx(db), 'staff-1')).toMatchObject({
+      scheduleId: 'schedule-1',
+    });
+    resolveSequence([[]]);
+    expect(await getResourceSchedule(ctx(db), 'staff-9')).toBeNull();
   });
 });
 

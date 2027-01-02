@@ -598,30 +598,6 @@
       "label": 7,
       "nested-interactive": 7
     },
-    "components-agents-floatingassistant--pill-bubble·-empty-chat": {
-      "label-content-name-mismatch": 1
-    },
-    "components-agents-floatingassistant--pill-bubble·-last-reply": {
-      "label-content-name-mismatch": 1
-    },
-    "components-agents-floatingassistant--pill-bubble·-using-a-tool": {
-      "label-content-name-mismatch": 1
-    },
-    "components-agents-floatingassistant--pill-bubble·-writing": {
-      "label-content-name-mismatch": 1
-    },
-    "components-agents-piagentcontrols--context-nearly-full": {
-      "select-name": 1
-    },
-    "components-agents-piagentcontrols--healthy": {
-      "select-name": 1
-    },
-    "components-agents-piagentcontrols--no-active-session": {
-      "select-name": 1
-    },
-    "components-agents-piagentcontrols--unknown-window": {
-      "select-name": 1
-    },
     "components-agents-subagentdetail--selected-meta-tab": {
       "scrollable-region-focusable": 1
     },
@@ -1002,9 +978,6 @@
       "aria-required-children": 1,
       "aria-required-parent": 6,
       "list": 1
-    },
-    "components-sessions-sessionslist--fifty-sessions-three-agents": {
-      "select-name": 1
     },
     "components-sessions-sessionslist--selected": {
       "color-contrast": 1

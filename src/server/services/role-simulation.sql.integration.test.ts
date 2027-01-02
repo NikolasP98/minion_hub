@@ -273,6 +273,38 @@ describe.skipIf(!enabled)('role simulation native session admission', () => {
       if (old[0]) await pg`insert into permission_rules ${pg(old[0])}`;
     }
   });
+  it('gives the app shell the role state of this request, read fresh after a role change', async () => {
+    const shell = async (query = '') => {
+      const ev = Object.assign(event(viewer), {
+        isDataRequest: true,
+        request: new Request(`http://127.0.0.1:5199/en/crm/customers/__data.json${query}`),
+      });
+      await admitRoleSimulation(ev);
+      return ev.locals.shellRoleSimulation;
+    };
+    const profileId = viewer.user.supabaseId;
+    const before = await shell();
+    expect(before).toEqual(await loadRoleSimulationState(viewer));
+    expect(before?.eligible).toBe(false);
+    // A page change inside the app does not run the shell load, so it pays for no catalog.
+    expect(await shell('?x-sveltekit-invalidated=001')).toBeUndefined();
+    expect(await shell('?x-sveltekit-invalidated=011')).toEqual(before);
+    const assigned =
+      await pg`select role_key from member_roles where org_id=${ORG_BUSINESS}::uuid and profile_id=${profileId}::uuid`;
+    const [member] =
+      await pg`select role from organization_members where organization_id=${ORG_BUSINESS}::uuid and profile_id=${profileId}::uuid`;
+    try {
+      await pg`delete from member_roles where org_id=${ORG_BUSINESS}::uuid and profile_id=${profileId}::uuid`;
+      await pg`update organization_members set role='admin' where organization_id=${ORG_BUSINESS}::uuid and profile_id=${profileId}::uuid`;
+      expect((await shell())?.eligible).toBe(true);
+      await pg`update organization_members set role='viewer' where organization_id=${ORG_BUSINESS}::uuid and profile_id=${profileId}::uuid`;
+      expect((await shell())?.eligible).toBe(false);
+    } finally {
+      await pg`update organization_members set role=${member!.role} where organization_id=${ORG_BUSINESS}::uuid and profile_id=${profileId}::uuid`;
+      for (const { role_key } of assigned)
+        await pg`insert into member_roles(org_id,profile_id,role_key) values(${ORG_BUSINESS}::uuid,${profileId}::uuid,${role_key}) on conflict do nothing`;
+    }
+  });
   it('serializes concurrent first Starts, replaces roles and atomically records actual identity', async () => {
     const profileBefore = await pg`select * from profiles where id=${owner.user.supabaseId}::uuid`;
     const membershipsBefore =

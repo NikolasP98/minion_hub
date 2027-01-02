@@ -12,7 +12,10 @@ import {
   lockFinanceImport,
   resolveSusiiSyncNotices,
 } from './finance-availability';
-import { resolveFreshOperatorCapabilitiesForWriteInTransaction } from './rbac.service';
+import {
+  holdsTeamRole,
+  resolveFreshOperatorCapabilitiesForWriteInTransaction,
+} from './rbac.service';
 
 const moduleTags = (orgId: string) => tags.tenantDomain(orgId, 'modules');
 
@@ -66,7 +69,7 @@ export async function setModuleEnabled(
         throw cause;
       });
       if (
-        (authority.membershipRole !== 'owner' && authority.membershipRole !== 'admin') ||
+        !holdsTeamRole(authority, 'owner', 'admin') ||
         !authority.capabilities.can('settings', 'manage')
       ) {
         throw error(403, 'Organization administrator with settings:manage required');

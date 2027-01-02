@@ -132,7 +132,6 @@ import {
   apiWriteCapability,
   apiReadCapability,
   normalizeViewDependency,
-  wouldRemoveLastOwner,
   listRoleCatalog,
   createCustomRole,
   deleteCustomRole,
@@ -508,21 +507,6 @@ describe('fieldLevel — field-level (sensitive field) tier', () => {
   });
 });
 
-describe('wouldRemoveLastOwner — multi-role last-owner guard', () => {
-  test('blocks removing owner from the sole owner', () => {
-    expect(wouldRemoveLastOwner(['p1'], 'p1', 'owner')).toBe(true);
-  });
-  test('allows removing owner when another owner remains', () => {
-    expect(wouldRemoveLastOwner(['p1', 'p2'], 'p1', 'owner')).toBe(false);
-  });
-  test('ignores non-owner role removals entirely', () => {
-    expect(wouldRemoveLastOwner(['p1'], 'p1', 'manager')).toBe(false);
-  });
-  test('no-op when the profile is not an owner in the first place', () => {
-    expect(wouldRemoveLastOwner(['p2'], 'p1', 'owner')).toBe(false);
-  });
-});
-
 describe('apiWriteCapability — central hooks write guard mapping', () => {
   test.each(['/api/scheduling/links', '/api/scheduling/event-types'])(
     'preserves collection edit and item delete policy for %s',
@@ -612,10 +596,15 @@ describe('apiWriteCapability — central hooks write guard mapping', () => {
     });
   });
   test('work + workforce map to projects (no /api/work ↔ /api/workforce collision)', () => {
-    expect(apiWriteCapability('/api/work/reassign', 'PATCH')).toEqual({
-      module: 'projects',
-      action: 'edit',
-    });
+    for (const [path, method] of [
+      ['/api/work/tasks', 'PATCH'],
+      ['/api/work/reassign', 'POST'],
+      ['/api/work/reassign/other', 'PATCH'],
+    ])
+      expect(apiWriteCapability(path, method), `${method} ${path}`).toEqual({
+        module: 'projects',
+        action: 'edit',
+      });
     expect(apiWriteCapability('/api/workforce/anything', 'POST')).toEqual({
       module: 'projects',
       action: 'edit',
@@ -623,6 +612,16 @@ describe('apiWriteCapability — central hooks write guard mapping', () => {
     expect(apiWriteCapability('/api/workforce/factory-intake', 'POST')).toEqual({
       module: 'projects',
       action: 'edit',
+    });
+  });
+  test('reassigning in My Work takes edit on any one source area, not on projects', () => {
+    expect(apiWriteCapability('/api/work/reassign', 'PATCH')).toEqual({
+      module: 'crm',
+      action: 'edit',
+      anyOf: [
+        { module: 'support', action: 'edit' },
+        { module: 'sales', action: 'edit' },
+      ],
     });
   });
   test('org-config surfaces require settings:manage', () => {

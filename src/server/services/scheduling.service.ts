@@ -139,29 +139,71 @@ export interface ResourceSchedule {
 }
 
 /** The default schedule (+ its availability rows) for a resource, if any. */
-export function getResourceSchedule(
+export async function getResourceSchedule(
   ctx: CoreCtx,
   resourceId: string,
 ): Promise<ResourceSchedule | null> {
-  return versionedRead(ctx.tenantId, ['scheduling'], `resource-schedule:${resourceId}`, () =>
-    loadResourceSchedule(ctx, resourceId),
-  );
+  return (await getResourceSchedules(ctx, [resourceId]))[0]!;
 }
 
-function loadResourceSchedule(ctx: CoreCtx, resourceId: string): Promise<ResourceSchedule | null> {
+/** `getResourceSchedule` for many resources, in the order of `resourceIds`: two reads, whatever
+ *  the size of the team. */
+export async function getResourceSchedules(
+  ctx: CoreCtx,
+  resourceIds: string[],
+): Promise<(ResourceSchedule | null)[]> {
+  if (!resourceIds.length) return [];
+  const ids = [...new Set(resourceIds)].sort();
+  const byResource = await versionedRead(
+    ctx.tenantId,
+    ['scheduling'],
+    `resource-schedules:${ids.join(',')}`,
+    () => loadResourceSchedules(ctx, ids),
+  );
+  return resourceIds.map((id) => byResource.get(id) ?? null);
+}
+
+function loadResourceSchedules(
+  ctx: CoreCtx,
+  resourceIds: string[],
+): Promise<Map<string, ResourceSchedule>> {
   return withOrgCore(ctx, async (tx) => {
-    const [sched] = await tx
-      .select()
+    // The default schedule is the oldest one of the resource.
+    const schedules = await tx
+      .selectDistinctOn([schedSchedules.resourceId])
       .from(schedSchedules)
-      .where(and(eq(schedSchedules.resourceId, resourceId), eq(schedSchedules.orgId, ctx.tenantId)))
-      .orderBy(asc(schedSchedules.createdAt))
-      .limit(1);
-    if (!sched) return null;
+      .where(
+        and(
+          inArray(schedSchedules.resourceId, resourceIds),
+          eq(schedSchedules.orgId, ctx.tenantId),
+        ),
+      )
+      .orderBy(
+        asc(schedSchedules.resourceId),
+        asc(schedSchedules.createdAt),
+        asc(schedSchedules.id),
+      );
+    if (!schedules.length) return new Map();
     const rules = await tx
       .select()
       .from(schedAvailability)
-      .where(eq(schedAvailability.scheduleId, sched.id));
-    return { scheduleId: sched.id, timezone: sched.timezone, updatedAt: sched.updatedAt, rules };
+      .where(
+        inArray(
+          schedAvailability.scheduleId,
+          schedules.map((s) => s.id),
+        ),
+      );
+    return new Map(
+      schedules.map((s) => [
+        s.resourceId,
+        {
+          scheduleId: s.id,
+          timezone: s.timezone,
+          updatedAt: s.updatedAt,
+          rules: rules.filter((r) => r.scheduleId === s.id),
+        },
+      ]),
+    );
   });
 }
 

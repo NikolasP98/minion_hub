@@ -21,12 +21,14 @@ export const appNotifications = pgTable(
   'app_notifications',
   {
     id: uuid('id').primaryKey().defaultRandom(),
-    scope: text('scope').notNull(), // global | org | role | user
+    scope: text('scope', { enum: ['global', 'org', 'role', 'user'] }).notNull(),
     orgId: text('org_id'),
     capability: text('capability'), // role scope: 'module:action'
     profileId: uuid('profile_id'), // user scope
     kind: text('kind').notNull(),
-    severity: text('severity').notNull().default('info'), // info | warning | critical
+    severity: text('severity', { enum: ['info', 'warning', 'critical'] })
+      .notNull()
+      .default('info'), // info | warning | critical
     title: text('title').notNull(),
     body: text('body'),
     href: text('href'),

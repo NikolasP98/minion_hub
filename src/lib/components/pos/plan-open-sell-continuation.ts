@@ -125,6 +125,7 @@ function storedRow(
     bookingId: typeof row.bookingId === 'string' ? row.bookingId : null,
     redemptionId: typeof row.redemptionId === 'string' ? row.redemptionId : null,
     planId,
+    ...(typeof row.planRemaining === 'number' ? { planRemaining: row.planRemaining } : {}),
   };
   return isFrozenPlanCart([candidate]) ? candidate : null;
 }
@@ -173,6 +174,8 @@ function projectedPlanLine(
     (candidate) => candidate.plan.id === row.planId && candidate.plan.status === 'open',
   );
   if (!detail) return null;
+  // A payment since then may be this very instalment: never offer it again by itself.
+  if (row.planRemaining !== undefined && row.planRemaining !== detail.remaining) return null;
   const amount = instalmentPrefillAmount(detail);
   if (amount === null) return null;
   const sellable: SellCartSellable = {
@@ -194,6 +197,7 @@ function projectedPlanLine(
     bookingId: row.bookingId,
     redemptionId: null,
     planId: detail.plan.id,
+    planRemaining: detail.remaining,
   };
   return sameFrozenCart(freezePlanCart([line]), [row]) ? line : null;
 }

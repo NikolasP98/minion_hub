@@ -167,12 +167,16 @@ function memberInsertSequence(id: string, service: ReturnType<typeof et>, window
   ];
 }
 
+/** `lockVisitsOfInTx`: which visits, then their rows. */
+const visitLock = [[], []];
+
 describe('addServiceToVisit', () => {
   it('turns an UNGROUPED booking into a visit: new groupId, window grows, both stamped', async () => {
     const { db, resolveSequence } = createMockDb();
     const inserts = captureInserts(db);
     const updates = captureUpdates(db);
     resolveSequence([
+      ...visitLock,
       [booking('b-a', start, at(30))], // anchor, for update
       [et('et-b', 20)], // the service being added
       ...memberInsertSequence('b-b', et('et-b', 20), at(50)),
@@ -232,6 +236,7 @@ describe('addServiceToVisit', () => {
       },
     ];
     resolveSequence([
+      ...visitLock,
       [booking('m-b', start, at(50), { groupId: 'g1', groupSeq: 1, groupLength: 20 })],
       [et('et-c', 10)],
       members,
@@ -263,6 +268,7 @@ describe('addServiceToVisit', () => {
     const { db, resolveSequence } = createMockDb();
     const inserts = captureInserts(db);
     resolveSequence([
+      ...visitLock,
       [booking('b-a', start, at(30), null, { status: 'pending' })],
       [et('et-b', 20)],
       ...memberInsertSequence('b-b', et('et-b', 20), at(50)),
@@ -281,6 +287,7 @@ describe('addServiceToVisit', () => {
     const { db, resolveSequence } = createMockDb();
     const inserts = captureInserts(db);
     resolveSequence([
+      ...visitLock,
       [booking('b-a', start, at(30), null, { status: 'completed' })],
       [et('et-b', 20)],
       ...memberInsertSequence('b-b', et('et-b', 20), at(50)),
@@ -300,6 +307,7 @@ describe('addServiceToVisit', () => {
     const { db, resolveSequence } = createMockDb();
     const inserts = captureInserts(db);
     resolveSequence([
+      ...visitLock,
       [booking('b-a', start, at(30), null, { status: 'cancelled' })],
       [et('et-b', 20)],
       ...memberInsertSequence('b-b', et('et-b', 20), at(50)),
@@ -314,7 +322,7 @@ describe('addServiceToVisit', () => {
 
   it('refuses an unknown or inactive event type', async () => {
     const { db, resolveSequence } = createMockDb();
-    resolveSequence([[booking('b-a', start, at(30))], []]);
+    resolveSequence([...visitLock, [booking('b-a', start, at(30))], []]);
 
     await expect(addServiceToVisit(ctx(db), 'b-a', 'et-gone')).rejects.toBeInstanceOf(
       SlotUnavailableError,
@@ -334,6 +342,7 @@ describe('addServiceToVisit', () => {
       status: 'accepted',
     }));
     resolveSequence([
+      ...visitLock,
       [booking('m-0', start, at(30), { groupId: 'g1', groupSeq: 0, groupLength: 10 })],
       [et('et-b', 20)],
       full,
@@ -346,6 +355,7 @@ describe('addServiceToVisit', () => {
   it('refuses a resource that is not an assignee of the added service', async () => {
     const { db, resolveSequence } = createMockDb();
     resolveSequence([
+      ...visitLock,
       [booking('b-a', start, at(30))],
       [et('et-b', 20)],
       [et('et-b', 20)],
@@ -368,6 +378,7 @@ describe('addServiceToVisit', () => {
       },
     ];
     const sequence = () => [
+      ...visitLock,
       [booking('b-a', start, at(30))],
       [et('et-b', 20)],
       ...memberInsertSequence('b-b', et('et-b', 20), at(50)),
@@ -423,6 +434,7 @@ describe('removeServiceFromVisit', () => {
     const { db, resolveSequence } = createMockDb();
     const updates = captureUpdates(db);
     resolveSequence([
+      ...visitLock,
       [booking('m-b', start, at(60), { groupId: 'g1', groupSeq: 1, groupLength: 20 })],
       ...noReferences,
       [vm('m-a', 30, 0, at(60)), vm('m-b', 20, 1, at(60)), vm('m-c', 10, 2, at(60))],
@@ -449,6 +461,7 @@ describe('removeServiceFromVisit', () => {
     const { db, resolveSequence } = createMockDb();
     const updates = captureUpdates(db);
     resolveSequence([
+      ...visitLock,
       [booking('m-b', start, at(50), { groupId: 'g1', groupSeq: 1, groupLength: 20 })],
       ...noReferences,
       [vm('m-a', 30, 0, at(50)), vm('m-b', 20, 1, at(50))],
@@ -467,6 +480,7 @@ describe('removeServiceFromVisit', () => {
   it('refuses a referenced service and changes NOTHING', async () => {
     const { db, resolveSequence } = createMockDb();
     resolveSequence([
+      ...visitLock,
       [booking('m-b', start, at(60), { groupId: 'g1', groupSeq: 1, groupLength: 20 })],
       [{ bookingId: 'm-b' }], // a pos_ticket_lines row charges it
       [],
@@ -486,7 +500,7 @@ describe('removeServiceFromVisit', () => {
     // ≥ 1 service. For an ungrouped booking, `members` is always `[]`, so the
     // same guard that protects a 1-member visit refuses this too.
     const { db, resolveSequence } = createMockDb();
-    resolveSequence([[booking('b-solo', start, at(30))], ...noReferences]);
+    resolveSequence([...visitLock, [booking('b-solo', start, at(30))], ...noReferences]);
 
     const err = await removeServiceFromVisit(ctx(db), 'b-solo').catch((e: unknown) => e);
 
@@ -499,6 +513,7 @@ describe('removeServiceFromVisit', () => {
   it('refuses removing the last LIVE member of a visit whose sibling is already cancelled (I4)', async () => {
     const { db, resolveSequence } = createMockDb();
     resolveSequence([
+      ...visitLock,
       [booking('m-a', start, at(50), { groupId: 'g1', groupSeq: 0, groupLength: 50 })],
       ...noReferences,
       // selectGroupMembers only returns CONFLICT_STATUSES rows — a cancelled
@@ -514,7 +529,7 @@ describe('removeServiceFromVisit', () => {
 
   it('404-equivalent: an unknown id throws before any write', async () => {
     const { db, resolveSequence } = createMockDb();
-    resolveSequence([[]]);
+    resolveSequence([...visitLock, []]);
 
     await expect(removeServiceFromVisit(ctx(db), 'nope')).rejects.toThrow('booking not found');
     expect(db.delete).not.toHaveBeenCalled();

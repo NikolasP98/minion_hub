@@ -103,3 +103,19 @@ export class StockDecimal {
 }
 
 export const stockDecimal = StockDecimal.parse;
+
+// An old value must be either the exact nominal result or precisely the
+// serialized result from the previously deployed float writer. There is no
+// general numeric or CAS tolerance, including for stock quantities.
+export function legacyDecimal(v: number) {
+  const m = String(v).match(/^(-?)(\d+)(?:\.(\d+))?(?:e([+-]?\d+))?$/);
+  if (!m) return null;
+  const [, sign, integer, fraction = '', exponent = '0'] = m;
+  const digits = integer + fraction;
+  const split = integer.length + Number(exponent);
+  if (split <= 0) return stockDecimal(sign + '0.' + '0'.repeat(-split) + digits);
+  if (split >= digits.length)
+    return stockDecimal(sign + digits + '0'.repeat(split - digits.length));
+  return stockDecimal(sign + digits.slice(0, split) + '.' + digits.slice(split));
+}
+export const asLegacy = (v: StockDecimal) => Number(v.toString());
