@@ -17,7 +17,10 @@ import {
   previewBookingServiceCorrection,
 } from './booking-service-correction.service';
 import { applyExternalLock, grantUnlock } from './record-locks.service';
-import { canEditBookingServiceCorrectionWindow } from './pos/settings';
+import {
+  canEditBookingServiceCorrectionWindow,
+  setPosBookingServiceCorrectionWindow,
+} from './pos/settings';
 import { parseHookBody } from './record-locks.logic';
 import {
   applyStockCorrection,
@@ -193,6 +196,21 @@ describe('stock corrections against PostgreSQL', () => {
       ),
       'member may not edit the correction window',
     ).toBe(false);
+    // The role given in Team decides.
+    for (const [joinedAs, team, allowed] of [
+      ['member', 'admin', true],
+      ['owner', 'manager', false],
+    ] as const) {
+      const person = await addProfile(wd.org, joinedAs);
+      await owner`insert into member_roles(org_id,profile_id,role_key) values (${wd.org},${person},${team})`;
+      const as = ctxFor(wd.org, person);
+      expect(await canEditBookingServiceCorrectionWindow(as), `${joinedAs}, now ${team}`).toBe(
+        allowed,
+      );
+      const save = setPosBookingServiceCorrectionWindow(as, 48);
+      if (allowed) expect(await save).toMatchObject({ serviceCorrectionWindowHours: 48 });
+      else await expect(save).rejects.toMatchObject({ code: 'forbidden' });
+    }
   });
 
   it('charges a spec 149 checkout switch once without issuing its appointment stock at the till', async () => {
