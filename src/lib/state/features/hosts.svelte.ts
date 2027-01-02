@@ -31,6 +31,7 @@ function writeChannelCookie(channel: BuildChannel | null) {
 
 export function writeDevGatewayPick(id: string | null) {
   setTabDevGateway(id);
+  if (id !== null) writeChannelCookie('dev');
   document.cookie =
     id === null
       ? `${DEV_GATEWAY_COOKIE}=; path=/; Max-Age=0; SameSite=Lax`
