@@ -294,6 +294,58 @@ describe.skipIf(Boolean(childDatabase))('till and sales balances', () => {
     ).toEqual([{ amount: '40.00' }, { amount: '60.00' }]);
   });
 
+  it('takes an installment once when two tabs charge the same part', async () => {
+    const w = await world();
+    boundary.stockDisabled = true;
+    const { partyId } = await client(w.org);
+    const actor = { id: w.profile, name: null };
+    const plan = await createPlan(w.ctx, {
+      client: { partyId },
+      title: 'Fixture',
+      totalAmount: 180,
+    });
+    await openShift(w.ctx, { openingFloat: {}, actor });
+    const { paymentPolicyRevision } = await getPosSettings(w.ctx);
+    const part = (planRemaining: number) => ({
+      actor,
+      partyId,
+      paymentPolicyRevision,
+      ticketId: randomUUID(),
+      lines: [
+        {
+          kind: 'service' as const,
+          description: 'Installment',
+          qty: 1,
+          unitPrice: 60,
+          planId: plan.id,
+          planRemaining,
+        },
+      ],
+      payments: [{ method: 'cash', amount: 60 }],
+    });
+    const tabs = [part(180), part(180)];
+    const results = await Promise.allSettled([
+      submitTicket(w.ctx, tabs[0]),
+      submitTicket(context(w.org, w.profile), tabs[1]),
+    ]);
+    expect(
+      results.flatMap((r) =>
+        r.status === 'rejected' ? [(r.reason as { code?: string }).code] : [],
+      ),
+    ).toEqual(['plan_balance_changed']);
+    expect(await getPlan(w.ctx, plan.id)).toMatchObject({ remaining: 120 });
+    // The charge that won still answers a repeat, although the balance moved on.
+    const winner = tabs[results.findIndex((r) => r.status === 'fulfilled')]!;
+    await expect(submitTicket(w.ctx, winner)).resolves.toMatchObject({ replayed: true });
+    // The next part, added after the first one, is a payment of its own.
+    await submitTicket(w.ctx, part(120));
+    expect(await getPlan(w.ctx, plan.id)).toMatchObject({ remaining: 60 });
+    expect(await owner`select amount::text from pos_payments where org_id=${w.org}`).toEqual([
+      { amount: '60.00' },
+      { amount: '60.00' },
+    ]);
+  });
+
   it('checks the client before linking a plan and accepts a contact alias for the same party', async () => {
     const w = await world();
     const a = await client(w.org);
