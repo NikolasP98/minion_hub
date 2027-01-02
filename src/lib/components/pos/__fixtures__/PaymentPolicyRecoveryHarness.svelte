@@ -14,6 +14,7 @@
     reload,
     fetcher,
     pageData = {},
+    refreshPlanBalance,
     postCommitRefresh = () => Promise.resolve(),
     onPostCommitOpen = () => Promise.resolve(),
   }: {
@@ -24,6 +25,7 @@
     fetcher: typeof fetch;
     /** Stands in for `page.data`: a refresh replaces the object, not the owner in it. */
     pageData?: object;
+    refreshPlanBalance?: () => Promise<unknown>;
     postCommitRefresh?: () => Promise<void>;
     onPostCommitOpen?: () => Promise<void>;
   } = $props();
@@ -48,6 +50,7 @@
     const result = await runPaymentPolicyTicketAttempt({
       recovery,
       paymentPolicyRevision: attemptRevision,
+      refreshPlanBalance,
       submit: () =>
         submitPosTicket({
           fetcher,
