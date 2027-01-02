@@ -195,6 +195,7 @@ export async function voidScopeInTx(
   ticketId: string,
   purpose: VoidPurpose,
   visitIds: string[],
+  options: { allMembersMissed: boolean; preserveMissedVisit: boolean },
 ): Promise<{ outsideLimit: boolean; cancelIds: string[] }> {
   const inside = { outsideLimit: false, cancelIds: [] };
   if (purpose !== 'appointment' && purpose !== 'recharge') return inside;
@@ -220,6 +221,15 @@ export async function voidScopeInTx(
       cancelIds: [],
     };
   const ofVisit = lines.filter((l) => l.bookingId && visitIds.includes(l.bookingId));
+  // The new exception requires a directly proved, unambiguous missed visit.
+  const missedVisit =
+    options.allMembersMissed &&
+    ofVisit.some((l) => l.status === 'no_show') &&
+    lines.every((l) => !l.bookingId || (visitIds.includes(l.bookingId) && l.status === 'no_show'));
+  if (missedVisit) return { outsideLimit: true, cancelIds: [] };
+  if (options.preserveMissedVisit)
+    throw new PosError('the sale no longer has a proved missed visit', 'void_missed_visit_changed');
+
   const live = ofVisit.filter((l) => l.status && isLiveBookingStatus(l.status));
   if (live.length || ofVisit.some((l) => l.status === 'cancelled' || l.status === 'rejected'))
     return {

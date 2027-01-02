@@ -32,6 +32,7 @@
     tickets,
     purpose,
     bookingId,
+    preserveMissedVisit = false,
     title = m.pos_void_title(),
     message = m.pos_void_message(),
     confirmLabel = m.pos_void_action(),
@@ -43,8 +44,9 @@
     tickets: { id: string }[];
     /** What this screen voids for. The server checks it against the sale. */
     purpose: Exclude<VoidPurpose, 'page'>;
-    /** With `appointment`: the visit, whose appointments are cancelled with each sale. */
+    /** With `appointment`: the selected visit, if there is one. */
     bookingId?: string | null;
+    preserveMissedVisit?: boolean;
     title?: string;
     message?: string;
     confirmLabel?: string;
@@ -108,6 +110,7 @@
     emission_pending: m.pos_sale_void_err_pending,
     payments_changed: m.pos_sale_void_err_payments,
     void_too_old: m.pos_sale_void_err_too_old_now,
+    void_missed_visit_changed: m.pos_appt_void_missed_changed,
     stock_busy: m.busy_try_again,
   };
 
@@ -131,7 +134,12 @@
       const res = await fetch(`/api/pos/tickets/${sale.id}/void`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ ...body, purpose, ...(bookingId ? { bookingId } : {}) }),
+        body: JSON.stringify({
+          ...body,
+          purpose,
+          ...(bookingId ? { bookingId } : {}),
+          ...(preserveMissedVisit ? { preserveMissedVisit: true } : {}),
+        }),
       }).catch(() => fail(m.pos_void_err_generic()));
       const answer = (await res.json().catch(() => ({}))) as {
         code?: string;
@@ -161,9 +169,9 @@
 <ConfirmDialog
   bind:open
   tone="danger"
-  {title}
-  {message}
-  {confirmLabel}
+  title={preserveMissedVisit ? m.pos_void_title() : title}
+  message={preserveMissedVisit ? m.pos_appt_void_missed_message() : message}
+  confirmLabel={preserveMissedVisit ? m.pos_void_action() : confirmLabel}
   failureMessage={blocked || failure}
   retryable={!blocked}
   onconfirm={confirm}

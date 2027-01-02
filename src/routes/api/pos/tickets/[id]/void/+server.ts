@@ -11,17 +11,20 @@ import { handlePosError, withoutBoundValues } from '../../../_errors';
 
 /** `refund` says where the money went (spec 2026-10-13 I4); absent = cash.
  *  `neverArrived` names payments that never came in; `refund` covers the rest. */
-const postSchema = z.object({
-  refund: z.enum(['cash', 'credit', 'none']).optional(),
-  neverArrived: z.array(z.uuid()).max(50).optional(),
-  reason: z.string().optional(),
-  /** The payments as the person saw them (`saleVoid.paymentsRevision`). Every screen sends it. */
-  paymentsRevision: z.string().regex(/^[0-9a-f]{64}$/),
-  /** Absent = the button on the page of a sale, the strictest case: day limit and reason. */
-  purpose: z.enum(VOID_PURPOSES).default('page'),
-  /** With `appointment`: the visit being cancelled. Absent for a paid service without one. */
-  bookingId: z.uuid().nullish(),
-});
+const postSchema = z
+  .object({
+    refund: z.enum(['cash', 'credit', 'none']).optional(),
+    neverArrived: z.array(z.uuid()).max(50).optional(),
+    reason: z.string().optional(),
+    /** The payments as the person saw them (`saleVoid.paymentsRevision`). Every screen sends it. */
+    paymentsRevision: z.string().regex(/^[0-9a-f]{64}$/),
+    /** Absent = the button on the page of a sale, the strictest case: day limit and reason. */
+    purpose: z.enum(VOID_PURPOSES).default('page'),
+    /** With `appointment`: the selected visit. Absent for a paid service without one. */
+    bookingId: z.uuid().nullish(),
+    preserveMissedVisit: z.literal(true).optional(),
+  })
+  .refine((body) => !body.preserveMissedVisit || (body.purpose === 'appointment' && !!body.bookingId));
 
 /** POST /api/pos/tickets/:id/void */
 export const POST: RequestHandler = async ({ locals, params, request }) => {

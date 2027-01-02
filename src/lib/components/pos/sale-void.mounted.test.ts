@@ -82,6 +82,31 @@ const pick = (label: string, at = 0) =>
 const confirm = () => fireEvent.click(screen.getByRole('button', { name: m.pos_void_action() }));
 const alertText = () => screen.getByRole('alert').textContent;
 
+it('explains before confirmation that the full sale is voided and the visit stays missed', async () => {
+  detail = sale([PLIN]);
+  render(SaleVoidDialog, {
+    open: true,
+    tickets: [{ id: 't1' }],
+    purpose: 'appointment',
+    bookingId: 'booking-1',
+    preserveMissedVisit: true,
+    onvoided,
+  });
+  expect(await screen.findByText(m.pos_appt_void_missed_message())).toBeTruthy();
+  expect(sent()).toEqual([]);
+  await screen.findByText(m.pos_void_money_question());
+  await pick(m.pos_void_kept());
+  await confirm();
+  await waitFor(() => expect(onvoided).toHaveBeenCalledTimes(1));
+  expect(sent()).toEqual([{
+    purpose: 'appointment',
+    bookingId: 'booking-1',
+    preserveMissedVisit: true,
+    paymentsRevision: 'r1',
+    refund: 'none',
+  }]);
+});
+
 it('asks what happened to the money, with nothing chosen for the user', async () => {
   await openDialog([PLIN]);
   expect(screen.getAllByRole('radio').some((r) => (r as HTMLInputElement).checked)).toBe(false);

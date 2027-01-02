@@ -950,6 +950,8 @@ export const NATIVE_POSTGRES_MANIFEST = {
         'void a sale from the other screens reserved stock is free after the void and the cancellation the agenda sends after it',
         'void a sale from the other screens a void that only says it is for an appointment keeps the day limit',
         'void a sale from the other screens an unscheduled service does not exempt a sale, including a sale with a completed booking',
+        'void a sale from the other screens an old missed visit can be voided from the agenda but not the sale page',
+        'void a sale from the other screens a missed status elsewhere does not exempt mixed or ambiguous ticket links',
         'void a sale from the other screens the second sale of a cancelled visit retains proof after its paid line returns to the tray',
         'void a sale from the other screens when the appointment cannot be cancelled the sale stays, with its money and stock',
         'void a sale from the other screens age exemptions never allow a future-dated sale to be voided',

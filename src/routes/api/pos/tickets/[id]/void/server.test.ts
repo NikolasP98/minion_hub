@@ -108,6 +108,18 @@ describe('POST /api/pos/tickets/:id/void', () => {
     expect(mocks.voidTicket).toHaveBeenCalledTimes(1);
   });
 
+  it('accepts a missed-visit confirmation only with agenda purpose and a booking ID', async () => {
+    const bookingId = '11111111-1111-4111-8111-111111111111';
+    const body = { purpose: 'appointment', bookingId, preserveMissedVisit: true };
+    expect((await POST(post(body))).status).toBe(200);
+    expect(mocks.voidTicket.mock.calls[0]![3]).toMatchObject(body);
+    expect(mocks.capability.mock.calls.map((c) => c[2])).toEqual(['manage', 'edit']);
+    for (const invalid of [{ purpose: 'page' }, { bookingId: undefined }]) {
+      await expect(POST(post({ ...body, ...invalid }))).rejects.toMatchObject({ status: 400 });
+    }
+    expect(mocks.voidTicket).toHaveBeenCalledTimes(1);
+  });
+
   it.each(['', 'r1', '[["cash",100,true]]', 'a'.repeat(65)])(
     '400s on payments that are not a digest: %j',
     async (paymentsRevision) => {
@@ -125,6 +137,7 @@ describe('POST /api/pos/tickets/:id/void', () => {
     'no_open_shift',
     'no_party',
     'void_too_old',
+    'void_missed_visit_changed',
     'void_future_sale',
     'payments_changed',
     'emitted',

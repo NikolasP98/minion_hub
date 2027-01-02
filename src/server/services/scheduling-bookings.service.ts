@@ -28,7 +28,7 @@ import type {
   VisitReference,
   VisitProductLine,
 } from '$lib/components/scheduling/visit';
-import { withOrgCore } from '$server/db/with-org-core';
+import { withOrgCore, type CoreTx } from '$server/db/with-org-core';
 import { appModules } from '$server/db/pg-modules-schema';
 import { StaleWriteError, staleGuard } from './errors';
 import { maskPii } from '$lib/pii';
@@ -2725,36 +2725,37 @@ export async function bookingGroupId(ctx: CoreCtx, id: string): Promise<string |
 export async function visitMembers(
   ctx: CoreCtx,
   id: string,
+  tx?: CoreTx,
 ): Promise<{ groupId: string | null; members: { id: string; status: string }[] }> {
-  return withOrgCore(ctx, async (tx) => {
-    const [row] = await tx
-      .select({ metadata: schedBookings.metadata, resourceId: schedBookings.resourceId })
-      .from(schedBookings)
-      .where(and(eq(schedBookings.id, id), eq(schedBookings.orgId, ctx.tenantId)))
-      .limit(1);
-    const groupId = row ? groupIdOf(row.metadata) : null;
-    if (!groupId) return { groupId: null, members: [] };
-    const rows = await tx
-      .select({
-        id: schedBookings.id,
-        startTime: schedBookings.startTime,
-        endTime: schedBookings.endTime,
-        metadata: schedBookings.metadata,
-        status: schedBookings.status,
-      })
-      .from(schedBookings)
-      .where(
-        and(
-          eq(schedBookings.orgId, ctx.tenantId),
-          sql`${schedBookings.metadata} ->> 'groupId' = ${groupId}`,
-          eq(schedBookings.resourceId, row!.resourceId),
-        ),
-      );
-    return {
-      groupId,
-      members: sortGroupMembers(rows).map((m) => ({ id: m.id, status: m.status })),
-    };
-  });
+  if (!tx) return withOrgCore(ctx, (tx) => visitMembers(ctx, id, tx));
+
+  const [row] = await tx
+    .select({ metadata: schedBookings.metadata, resourceId: schedBookings.resourceId })
+    .from(schedBookings)
+    .where(and(eq(schedBookings.id, id), eq(schedBookings.orgId, ctx.tenantId)))
+    .limit(1);
+  const groupId = row ? groupIdOf(row.metadata) : null;
+  if (!groupId) return { groupId: null, members: [] };
+  const rows = await tx
+    .select({
+      id: schedBookings.id,
+      startTime: schedBookings.startTime,
+      endTime: schedBookings.endTime,
+      metadata: schedBookings.metadata,
+      status: schedBookings.status,
+    })
+    .from(schedBookings)
+    .where(
+      and(
+        eq(schedBookings.orgId, ctx.tenantId),
+        sql`${schedBookings.metadata} ->> 'groupId' = ${groupId}`,
+        eq(schedBookings.resourceId, row!.resourceId),
+      ),
+    );
+  return {
+    groupId,
+    members: sortGroupMembers(rows).map((m) => ({ id: m.id, status: m.status })),
+  };
 }
 
 /**

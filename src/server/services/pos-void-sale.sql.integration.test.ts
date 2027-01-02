@@ -40,7 +40,7 @@ import { addLedgerEntry, createPlan, creditBalance } from './pos-accounts.servic
 import { redeemSession } from './pos-packages.service';
 import { getSaleVoid } from './pos/sale-void';
 import { withoutBoundValues } from '../../routes/api/pos/_errors';
-import { cancelBooking } from './scheduling-bookings.service';
+import { cancelBooking, setBookingStatus } from './scheduling-bookings.service';
 import { accrueConsumption } from './stock-accruals.service';
 import { createEntry, submitEntry } from './stock.service';
 
@@ -843,7 +843,7 @@ describe('void a sale from the other screens', () => {
     w: World,
     id: string,
     purpose: Purpose,
-    over: { bookingId?: string; refund?: Refund } = {},
+    over: { bookingId?: string; refund?: Refund; preserveMissedVisit?: boolean } = {},
   ) =>
     voidTicket(w.ctx, id, w.actor, {
       purpose,
@@ -1003,6 +1003,61 @@ describe('void a sale from the other screens', () => {
       });
       expect((await row(id)).status).toBe('submitted');
     }
+  });
+
+  it('an old missed visit can be voided from the agenda but not the sale page', async () => {
+    const w = await world();
+    const { book, charge } = await agenda(w);
+    const bookingId = await book();
+    const id = await charge([bookingId, null]);
+    await setBookingStatus(w.ctx, bookingId, 'no_show', { actor: w.actor });
+    await old(id);
+
+    await refused(w, id, 'void_too_old');
+    await from(w, id, 'appointment', { bookingId, preserveMissedVisit: true });
+
+    expect(await row(id)).toMatchObject({
+      status: 'void',
+      voided_by: w.actor.id,
+      metadata: { voidPurpose: 'appointment' },
+    });
+    expect(await bookingStatus(bookingId)).toBe('no_show');
+    expect((await getTicket(w.ctx, id))?.lines.some((line) => line.bookingId === bookingId)).toBe(true);
+    expect(await refunds(id)).toHaveLength(1);
+    expect(
+      await owner`select to_status from sched_booking_status_log where booking_id=${bookingId}`,
+    ).toEqual([{ to_status: 'no_show' }]);
+  });
+
+  it('a missed status elsewhere does not exempt mixed or ambiguous ticket links', async () => {
+    const w = await world();
+    const { book, charge } = await agenda(w);
+    const visitId = randomUUID();
+    const missed = await book(visitId);
+    const completed = await book(visitId);
+    const unrelated = await book();
+    const mixedVisit = await charge([missed]);
+    const unrelatedVisit = await charge([unrelated, completed]);
+    const unbooked = await charge([null]);
+    await owner`update sched_bookings set status='no_show' where id in (${missed}, ${unrelated})`;
+    await owner`update sched_bookings set status='completed' where id=${completed}`;
+
+    for (const [id, bookingId] of [
+      [mixedVisit, missed],
+      [mixedVisit, unrelated],
+      [unrelatedVisit, unrelated],
+      [unbooked, unrelated],
+    ]) {
+      await old(id);
+      await expect(from(w, id, 'appointment', { bookingId })).rejects.toMatchObject({
+        code: 'void_too_old',
+      });
+      await expect(from(w, id, 'appointment', { bookingId, preserveMissedVisit: true }))
+        .rejects.toMatchObject({ code: 'void_missed_visit_changed' });
+      expect((await row(id)).status).toBe('submitted');
+      expect(await refunds(id)).toHaveLength(0);
+    }
+    expect(await bookingStatus(completed)).toBe('completed');
   });
 
   it('the second sale of a cancelled visit retains proof after its paid line returns to the tray', async () => {

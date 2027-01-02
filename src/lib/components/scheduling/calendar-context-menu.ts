@@ -50,7 +50,15 @@ export interface EventMenuDetail {
 }
 
 export type CalendarMenuKind =
-  'detail' | 'charge' | 'sale' | 'split' | 'splitAll' | 'splitOne' | 'delete' | 'cancel-paid';
+  | 'detail'
+  | 'charge'
+  | 'sale'
+  | 'split'
+  | 'splitAll'
+  | 'splitOne'
+  | 'delete'
+  | 'cancel-paid'
+  | 'void-missed';
 
 export interface CalendarMenuEntry {
   /** Stable key — also the DOM id the host keys its `{#each}` on. */
@@ -91,7 +99,7 @@ function isActive(m: Pick<CalendarBooking, 'status'>): boolean {
  * The menu for one event, in the owner's order: charge, split, then ONE
  * destructive entry — `delete` while the till took nothing, `cancel-paid`
  * (void the ticket(s), choose the refund, cancel the visit) once any service
- * is paid. A closed visit offers only `detail`.
+ * is paid. A fully missed, charged visit can offer a sale-only void.
  */
 export function calendarMenuEntries(input: {
   box: Pick<BookingBox, 'members'>;
@@ -108,7 +116,14 @@ export function calendarMenuEntries(input: {
   const sale: CalendarMenuEntry[] = cancelPaidTickets(members).length
     ? [{ id: 'sale', kind: 'sale' }]
     : [];
-  if (!members.some(isActive)) return [{ id: 'detail', kind: 'detail' }, ...sale];
+  if (!members.some(isActive)) {
+    const entries: CalendarMenuEntry[] = [{ id: 'detail', kind: 'detail' }, ...sale];
+    if (
+      sale.length && input.canEdit && input.canVoid && members.every((m) => m.status === 'no_show')
+    )
+      entries.push({ id: 'void-missed', kind: 'void-missed', danger: true });
+    return entries;
+  }
 
   const entries: CalendarMenuEntry[] = [];
 

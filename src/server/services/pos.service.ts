@@ -3166,8 +3166,8 @@ async function returnSaleStockInTx(
  * `assertVoidAllowedInTx` adds the refusals about a real tax document, the payments the
  * person saw, and the organization's day limit. `purpose`
  * says what the void is for (`VOID_PURPOSES`); `voidScopeInTx` decides if the limit applies.
- * With `appointment`, the appointments of the visit `bookingId` this sale charged are
- * cancelled in the same transaction.
+ * With `appointment`, linked live appointments of the selected visit are cancelled in the
+ * same transaction. A proved missed visit stays missed.
  */
 export async function voidTicket(
   ctx: CoreCtx,
@@ -3180,6 +3180,7 @@ export async function voidTicket(
     paymentsRevision?: string;
     purpose?: VoidPurpose;
     bookingId?: string | null;
+    preserveMissedVisit?: boolean;
   } = {},
 ): Promise<PosTicket> {
   const refund = opts.refund ?? 'cash';
@@ -3200,17 +3201,15 @@ export async function voidTicket(
   // Loaded on use: the scheduling service imports this one.
   const scheduling =
     purpose === 'appointment' ? await import('./scheduling-bookings.service') : null;
-  const visitIds =
-    scheduling && opts.bookingId
-      ? [
-          opts.bookingId,
-          ...(await scheduling.visitMembers(ctx, opts.bookingId)).members.map(
-            (member) => member.id,
-          ),
-        ]
-      : [];
   const assertAllowed = async (tx: CoreTx) => {
-    const scope = await voidScopeInTx(tx, ctx.tenantId, id, purpose, visitIds);
+    const visit =
+      scheduling && opts.bookingId ? await scheduling.visitMembers(ctx, opts.bookingId, tx) : null;
+    const visitIds =
+      visit && opts.bookingId ? [opts.bookingId, ...visit.members.map((member) => member.id)] : [];
+    const scope = await voidScopeInTx(tx, ctx.tenantId, id, purpose, visitIds, {
+      allMembersMissed: visit?.members.every((member) => member.status === 'no_show') ?? false,
+      preserveMissedVisit: opts.preserveMissedVisit ?? false,
+    });
     await assertVoidAllowedInTx(
       tx,
       ctx.tenantId,

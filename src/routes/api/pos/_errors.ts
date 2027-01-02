@@ -23,6 +23,7 @@ const STATUS_BY_CODE: Record<string, number> = {
   no_party: 409,
   // voidTicket, from every screen (services/pos/sale-void.ts)
   void_too_old: 409,
+  void_missed_visit_changed: 409,
   void_future_sale: 409,
   emission_pending: 409,
   payments_changed: 409,
