@@ -69,7 +69,14 @@ try {
   }
   console.log(`db:migrate — done (${count} applied).`);
 } catch (err) {
-  console.error('db:migrate FAILED —', err instanceof Error ? err.message : err);
+  if (process.argv.includes('--qa-structured-error')) {
+    console.error('db:migrate FAILED during disposable replay');
+    if (err instanceof postgres.PostgresError && /^[0-9A-Z]{5}$/.test(err.code)) {
+      console.error(`HUB_QA_MIGRATION_SQLSTATE=${err.code}`);
+    }
+  } else {
+    console.error('db:migrate FAILED —', err instanceof Error ? err.message : err);
+  }
   process.exitCode = 1;
 } finally {
   await sql.end({ timeout: 5 });

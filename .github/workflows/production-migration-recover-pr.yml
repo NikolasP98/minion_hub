@@ -1,0 +1,72 @@
+name: Recover the migration freshness of a Hub PR
+
+on:
+  workflow_call:
+    inputs:
+      pr:
+        type: number
+        required: true
+
+concurrency:
+  group: hub-migration-freshness-pr-${{ inputs.pr }}
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      deployments: read
+      pull-requests: read
+      statuses: write
+    outputs:
+      qualify: ${{ steps.prepare.outputs.qualify }}
+      pin: ${{ steps.prepare.outputs.pin }}
+      receipt: ${{ steps.prepare.outputs.receipt }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Pin the current PR tuple and publish pending
+        id: prepare
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ inputs.pr }}
+        run: node scripts/qa/migration-freshness-github.mjs prepare "$PR"
+
+  replay:
+    needs: prepare
+    if: needs.prepare.outputs.qualify == 'true'
+    permissions:
+      contents: read
+      deployments: read
+    uses: ./.github/workflows/production-migration-compatibility.yml
+    with:
+      pin: ${{ needs.prepare.outputs.pin }}
+      receipt: ${{ needs.prepare.outputs.receipt }}
+
+  settle:
+    needs: [prepare, replay]
+    if: always() && needs.prepare.outputs.qualify == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      deployments: read
+      pull-requests: read
+      statuses: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Re-read live metadata and publish the scoped outcome
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PIN: ${{ needs.prepare.outputs.pin }}
+          REPLAY_RESULT: ${{ needs.replay.result }}
+          REPLAY_INCOMPATIBLE: ${{ needs.replay.outputs.incompatible }}
+          REPLAY_SQLSTATE: ${{ needs.replay.outputs.replay_sqlstate }}
+        run: node scripts/qa/migration-freshness-github.mjs settle "$PIN"

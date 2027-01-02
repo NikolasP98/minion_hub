@@ -29,7 +29,8 @@
   "git": {
     "deploymentEnabled": {
       "feat/item129-dev-copy-refusal-alert": false,
-      "fix/google-identity-only-1373": false
+      "fix/google-identity-only-1373": false,
+      "feat/item-127-migration-compatibility-recovery": false
     }
   }
 }

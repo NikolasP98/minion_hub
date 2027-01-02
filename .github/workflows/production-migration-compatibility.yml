@@ -3,9 +3,22 @@ name: Production migration compatibility
 on:
   pull_request:
     types: [opened, synchronize, reopened, edited, ready_for_review]
+  workflow_call:
+    inputs:
+      pin:
+        type: string
+        required: true
+      receipt:
+        type: string
+        required: true
+    outputs:
+      incompatible:
+        value: ${{ jobs.production-migration-compatibility.outputs.incompatible }}
+      replay_sqlstate:
+        value: ${{ jobs.production-migration-compatibility.outputs.replay_sqlstate }}
 
 concurrency:
-  group: production-migration-compatibility-${{ github.event.pull_request.number }}
+  group: production-migration-compatibility-${{ inputs.pin && format('recovery-{0}', fromJSON(inputs.pin).number) || github.event.pull_request.number }}
   cancel-in-progress: true
 
 jobs:
@@ -13,6 +26,9 @@ jobs:
     name: production-migration-compatibility
     runs-on: ubuntu-latest
     timeout-minutes: 35
+    outputs:
+      incompatible: ${{ steps.smoke.outputs.incompatible || steps.published.outputs.incompatible }}
+      replay_sqlstate: ${{ steps.replay.outputs.sqlstate }}
     permissions:
       contents: read
       deployments: read
@@ -20,6 +36,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           path: candidate
+          ref: ${{ inputs.pin && fromJSON(inputs.pin).merge || github.sha }}
           fetch-depth: 0
           persist-credentials: false
 
@@ -27,11 +44,14 @@ jobs:
         id: changes
         working-directory: candidate
         env:
-          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          PR_HEAD: ${{ inputs.pin && fromJSON(inputs.pin).head || github.event.pull_request.head.sha }}
+          PINNED_MERGE: ${{ inputs.pin && fromJSON(inputs.pin).merge }}
+          PINNED_BASE: ${{ inputs.pin && fromJSON(inputs.pin).base }}
         run: |
           read -r merge base head extra < <(git rev-list --parents -n 1 HEAD)
-          if [[ "$merge" != "$GITHUB_SHA" || -z "$base" || -z "$head" ||
-                "$head" != "$PR_HEAD" || -n "$extra" ]]; then
+          if [[ "$merge" != "${PINNED_MERGE:-$GITHUB_SHA}" || -z "$base" || -z "$head" ||
+                "$head" != "$PR_HEAD" || -n "$extra" ||
+                ( -n "${PINNED_BASE:-}" && "$base" != "$PINNED_BASE" ) ]]; then
             echo 'Expected the GitHub test merge with the event PR head as its second parent.' >&2
             exit 1
           fi
@@ -40,6 +60,9 @@ jobs:
             "$merge" "$base" "$head" >> "$GITHUB_STEP_SUMMARY"
           harness=$(git diff --no-renames --name-only "$base" "$merge" -- \
             .github/workflows/production-migration-compatibility.yml .github/workflows/ci.yml \
+            .github/workflows/hub-stable-deployment-signal.yml \
+            '.github/workflows/production-migration-recovery.yml' '.github/workflows/production-migration-recover-pr.yml' \
+            ':(glob)scripts/qa/migration-freshness*.mjs' \
             package.json bun.lock \
             ':(glob)scripts/db-migrate*.ts' scripts/db-migration-versions.ts \
             scripts/qa/check-published-migrations.sh scripts/qa/env.ts scripts/qa/backend.ts \
@@ -90,6 +113,7 @@ jobs:
         working-directory: candidate
         env:
           GH_TOKEN: ${{ github.token }}
+          EXPECTED_RECEIPT: ${{ inputs.receipt }}
         run: &stable_receipt |
           if [[ "$GITHUB_REPOSITORY" != NikolasP98/minion_hub ]]; then
             echo 'The stable receipt must come from the canonical Hub repository.' >&2
@@ -137,11 +161,22 @@ jobs:
           printf 'sha=%s\nreceipt=%s\n' "$sha" "$receipt" >> "$GITHUB_OUTPUT"
 
       - name: Protect published migrations in the base and stable source
+        id: published
         if: steps.changes.outputs.run == 'true'
         working-directory: candidate
         env:
           STABLE_SHA: ${{ steps.stable.outputs.sha }}
-        run: bash scripts/qa/check-published-migrations.sh "$STABLE_SHA"
+        run: |
+          log=$(mktemp)
+          if bash scripts/qa/check-published-migrations.sh "$STABLE_SHA" > "$log" 2>&1; then
+            cat "$log"
+          else
+            cat "$log"
+            if grep -q '^Published migrations in .* must be preserved\.' "$log"; then
+              echo incompatible=true >> "$GITHUB_OUTPUT"
+            fi
+            exit 1
+          fi
 
       - uses: actions/checkout@v4
         if: steps.changes.outputs.run == 'true'
@@ -187,9 +222,21 @@ jobs:
           bun run qa:seed
 
       - name: Apply candidate migrations to the seeded database
+        id: replay
         if: steps.changes.outputs.run == 'true'
         working-directory: candidate
-        run: bun --no-env-file --env-file=.env.qa scripts/qa/replay-candidate-migrations.ts
+        run: |
+          log=$(mktemp)
+          if bun --no-env-file --env-file=.env.qa scripts/qa/replay-candidate-migrations.ts > "$log" 2>&1; then
+            cat "$log"
+          else
+            cat "$log"
+            mapfile -t sqlstates < <(sed -nE 's/^HUB_QA_MIGRATION_SQLSTATE=([0-9A-Z]{5})$/\1/p' "$log")
+            if (( ${#sqlstates[@]} == 1 )); then
+              printf 'sqlstate=%s\n' "${sqlstates[0]}" >> "$GITHUB_OUTPUT"
+            fi
+            exit 1
+          fi
 
       - name: Build the stable Hub in production mode
         if: steps.changes.outputs.run == 'true'
@@ -197,11 +244,22 @@ jobs:
         run: bun run build
 
       - name: Exercise stable Hub writes and reads against the migrated schema
+        id: smoke
         if: steps.changes.outputs.run == 'true'
         working-directory: stable
         # TODO(handoff): Gateway and worker coverage needs release-bound artifacts and smoke
         # fixtures. Until available, verify those consumers in each affected contract PR (item 127).
-        run: bash ../candidate/scripts/qa/smoke-production-migrations.sh
+        run: |
+          log=$(mktemp)
+          if bash ../candidate/scripts/qa/smoke-production-migrations.sh > "$log" 2>&1; then
+            cat "$log"
+          else
+            cat "$log"
+            if grep -q 'AssertionError:' "$log" && grep -Eq 'code: .(23502|42703|42P01|42804).' "$log"; then
+              echo incompatible=true >> "$GITHUB_OUTPUT"
+            fi
+            exit 1
+          fi
 
       - name: Verify the smoke accepts a compatible expansion and rejects an incompatible one
         if: steps.changes.outputs.probes == 'true'
