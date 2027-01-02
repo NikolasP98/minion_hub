@@ -318,3 +318,25 @@ describe('agenda closures', () => {
     },
   );
 });
+
+it('keeps half-hour starts after a booking with a 15-minute buffer', () => {
+  const request = {
+    eventType: { length: 60, slotInterval: 30, beforeBuffer: 15, afterBuffer: 15 },
+    resources: [weekday9to5()],
+    rangeStart: iso('2026-06-22T00:00:00Z'),
+    rangeEnd: iso('2026-06-23T00:00:00Z'),
+    now: iso('2026-06-01T00:00:00Z'),
+    alignSlotStarts: true,
+  };
+  expect(isos(computeSlots({ ...request, bookings: [] })).slice(0, 3)).toEqual([
+    '2026-06-22T14:00:00.000Z',
+    '2026-06-22T14:30:00.000Z',
+    '2026-06-22T15:00:00.000Z',
+  ]);
+  const bookings = [
+    { resourceId: 'r1', start: iso('2026-06-22T15:00:00Z'), end: iso('2026-06-22T16:00:00Z') },
+  ];
+  const afterBooking = computeSlots({ ...request, bookings });
+  expect(isos(afterBooking)[0]).toBe('2026-06-22T16:30:00.000Z');
+  expect(isos(afterBooking)).not.toContain('2026-06-22T16:15:00.000Z');
+});

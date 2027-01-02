@@ -48,7 +48,10 @@
   // float and a count at close. Wallets, cards and transfers are recorded by
   // the register as they happen — their "counted" IS the expected total.
   const countedMethods = $derived(enabledMethods.filter((mth) => mth.takesTendered));
-  const recordedMethods = $derived(enabledMethods.filter((mth) => !mth.takesTendered));
+  // A disabled method still shows while it has money, such as a refund of an earlier sale.
+  const recordedMethods = $derived(
+    settings.methods.filter((mth) => !mth.takesTendered && (mth.enabled || expected[mth.id])),
+  );
 
   function zeroedByMethod(): Record<string, number> {
     return Object.fromEntries(enabledMethods.map((mth) => [mth.id, 0]));

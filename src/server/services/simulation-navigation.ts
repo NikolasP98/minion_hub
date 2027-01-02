@@ -1,3 +1,4 @@
+import { HOME_PATH } from '$lib/access/denied-page';
 import { canonicalPath, localizePath } from '$lib/canonical-path';
 import { customPagesEnabled, isCustomPagePath } from '$lib/custom-pages/availability';
 import { availableLanguageTags } from '$lib/paraglide/runtime';
@@ -10,6 +11,7 @@ import {
 import {
   floorApplies,
   moduleViewFloor,
+  needsOverviewView,
   resolveNavInstance,
   type NavPage,
   type NavSection,
@@ -131,7 +133,13 @@ export function simulationRouteAllowed(value: string, ctx: SimulationNavigationC
     SCREEN_DESIGN_MANIFEST.find((row) => patternMatches(row.pattern, path));
   if (!screen || /^(?:\/api|\/login|\/auth|\/onboarding|\/join|\/invite|\/book)(?:\/|$)/.test(path))
     return false;
-  if (ctx.nav.builtin[screen.pattern]?.hidden) return false;
+  if (path !== HOME_PATH && ctx.nav.builtin[screen.pattern]?.hidden) return false;
+  if (
+    ctx.platformRole !== 'admin' &&
+    needsOverviewView(path) &&
+    !permissionSet(caps).has('overview:view')
+  )
+    return false;
   const explicit =
     !screen.pattern.includes('[') && ctx.platformRole !== 'admin'
       ? caps.explicitView(`page:${screen.pattern}`)
