@@ -1,7 +1,12 @@
 <script lang="ts">
   let { placement = 'bottom' }: { placement?: 'top' | 'bottom' | 'left' | 'right' } = $props();
   import { isAdmin, userState, logout } from '$lib/state/features/user.svelte';
-  import { hostsState, loadHosts, selectChannel, writeDevGatewayPick } from '$lib/state/features/hosts.svelte';
+  import {
+    hostsState,
+    loadHosts,
+    selectChannel,
+    writeDevGatewayPick,
+  } from '$lib/state/features/hosts.svelte';
   import { wsConnect, wsDisconnect } from '$lib/services/gateway.svelte';
   import { locale } from '$lib/state/ui/locale.svelte';
   import { invalidateAll } from '$app/navigation';
@@ -44,15 +49,18 @@
   const role = $derived(userState.role ?? '');
   const channels = $derived(hostsState.channels);
   const activeChannel = $derived(hostsState.activeChannel ?? channels[0]?.channel ?? null);
-  const devNeedsAttention = $derived(hostsState.devGatewayPickRejected || hostsState.devGatewayNeedsPick);
+  const devNeedsAttention = $derived(
+    hostsState.devGatewayPickRejected || hostsState.devGatewayNeedsPick,
+  );
   const showBuildChannel = $derived(
     !simulation.active && isAdmin.value && (channels.length > 0 || devNeedsAttention),
   );
 
   const devGateways = $derived(
-    showBuildChannel && activeChannel === 'dev' &&
+    showBuildChannel &&
+      activeChannel === 'dev' &&
       ((hostsState.devGateways?.length ?? 0) > 1 || hostsState.devGatewayPickRejected)
-      ? hostsState.devGateways ?? []
+      ? (hostsState.devGateways ?? [])
       : [],
   );
   let menuOpen = $state(false);
@@ -191,8 +199,10 @@
     if (switching) return;
     const next = activeChannel === 'dev' ? 'prd' : 'dev';
     if (!selectChannel(next)) return;
-    if (next === 'dev' &&
-        (devNeedsAttention || hostsState.hosts?.filter((host) => host.channel === 'dev').length > 1)) {
+    if (
+      next === 'dev' &&
+      (devNeedsAttention || hostsState.hosts?.filter((host) => host.channel === 'dev').length > 1)
+    ) {
       await reloadGateway();
       return;
     }
@@ -201,7 +211,13 @@
   }
 </script>
 
-<Dropdown {items} {onSelect} onOpenChange={(open) => (menuOpen = open)} {placement} class="w-56 {placement === 'bottom' ? 'right-0' : ''}">
+<Dropdown
+  {items}
+  {onSelect}
+  onOpenChange={(open) => (menuOpen = open)}
+  {placement}
+  class="w-56 {placement === 'bottom' ? 'right-0' : ''}"
+>
   {#snippet trigger()}
     <span
       class="account-trigger flex items-center justify-center rounded-full hover:opacity-90 transition-opacity duration-[var(--duration-fast)] leading-none"

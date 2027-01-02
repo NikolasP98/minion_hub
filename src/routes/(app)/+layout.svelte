@@ -280,13 +280,16 @@
   // it again. Keyed on the server list so it re-runs on org switch too.
   $effect(() => {
     const servers = (page.data as { hosts?: { servers?: unknown[] } })?.hosts?.servers;
-    if (servers) untrack(() => {
-      loadHosts();
-      if (hostsState.activeChannel === 'dev' &&
-          (hostsState.devGatewayPickRejected || hostsState.devGatewayNeedsPick)) {
-        wsDisconnect({ persistWorkshop: false });
-      }
-    });
+    if (servers)
+      untrack(() => {
+        loadHosts();
+        if (
+          hostsState.activeChannel === 'dev' &&
+          (hostsState.devGatewayPickRejected || hostsState.devGatewayNeedsPick)
+        ) {
+          wsDisconnect({ persistWorkshop: false });
+        }
+      });
   });
 
   // The shell owns the page's one <main>; PageShell reads this and renders a plain block.
