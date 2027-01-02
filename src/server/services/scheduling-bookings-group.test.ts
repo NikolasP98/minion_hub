@@ -203,11 +203,15 @@ describe('planGroupSeparate', () => {
   });
 });
 
+/** `lockVisitsOfInTx`: which visits, then their rows. */
+const visitLock = [[], []];
+
 describe('groupBookingWith', () => {
   it('writes the shared window + stamps to every member', async () => {
     const { db, resolveSequence } = createMockDb();
     const sets = captureUpdates(db);
     resolveSequence([
+      ...visitLock,
       [member('m', at(17), at(17, 20)), member('t', at(15), at(15, 30))], // locked pair
       [], // conflict check: other bookings on the resource
     ]);
@@ -227,6 +231,7 @@ describe('groupBookingWith', () => {
   it('checks the WHOLE window once and 409s on a non-member clash', async () => {
     const { db, resolveSequence } = createMockDb();
     resolveSequence([
+      ...visitLock,
       [member('m', at(17), at(17, 20)), member('t', at(15), at(15, 30))],
       // 15:40–16:00 clashes with the GROWN window (15:00–15:50), not with the
       // target alone — the one check is what catches it.
@@ -244,6 +249,7 @@ describe('groupBookingWith', () => {
     const { db, resolveSequence } = createMockDb();
     const sets = captureUpdates(db);
     resolveSequence([
+      ...visitLock,
       [member('m', at(17), at(17, 20)), member('t', at(15), at(15, 30))],
       [{ id: 'x', start: at(15, 40), end: at(16), title: 'Manicure', metadata: null }],
     ]);
