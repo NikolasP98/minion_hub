@@ -5,6 +5,7 @@ import {
   listMyWork,
   listRules,
   DOC_TYPES,
+  MY_WORK_MODULES,
   type WorkItem,
 } from '$server/services/assignment.service';
 import { listUsers } from '$server/services/user.service';
@@ -16,7 +17,7 @@ export const load: PageServerLoad = async (event) => {
   const ctx = await requireDataset(locals, 'projects');
   if (!ctx.profileId) throw error(401, 'Authentication required');
   // The queue aggregates support/crm/sales docs: each only if the role can view that dataset.
-  const viewable = await viewableModules(locals, ['support', 'crm', 'sales']);
+  const viewable = await viewableModules(locals, MY_WORK_MODULES);
   event.depends('work:queue');
 
   const isAdmin = locals.user?.role === 'admin';

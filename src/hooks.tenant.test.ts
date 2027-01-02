@@ -8,6 +8,8 @@ const mocks = vi.hoisted(() => ({
   upsert: vi.fn(),
   writeCap: vi.fn(),
   hasCap: vi.fn(),
+  requireCap: vi.fn(),
+  reassign: vi.fn(),
   cronEnv: { CRON_SECRET: 'synthetic-marketplace-cron' } as Record<string, string>,
   marketplaceSync: vi.fn(),
   navConfig: vi.fn(),
@@ -90,8 +92,12 @@ vi.mock('$server/services/rbac.service', async (original) => ({
     .apiReadCapability,
   apiWriteCapability: mocks.writeCap,
   hasOrgCapability: mocks.hasCap,
-  requireOrgCapability: async () => null,
+  requireOrgCapability: mocks.requireCap,
   resolveCapabilities: async () => ({ explicitView: mocks.explicit }),
+}));
+vi.mock('$server/services/assignment.service', async (original) => ({
+  ...(await original<typeof import('$server/services/assignment.service')>()),
+  reassign: mocks.reassign,
 }));
 vi.mock('$server/services/nav-config.service', () => ({ readNavConfig: mocks.navConfig }));
 vi.mock('$server/auth/core-ctx', () => ({ getCoreCtx: async () => ({ tenantId: 'member-org' }) }));
@@ -138,6 +144,7 @@ function runHook(input: Parameters<Handle>[0]) {
   );
 }
 import { POST } from './routes/api/servers/+server';
+import { PATCH as reassignWork } from './routes/api/work/reassign/+server';
 import { GET as marketplaceTick } from './routes/api/marketplace/sync/tick/+server';
 import { POST as marketplaceManualSync } from './routes/api/marketplace/sync/+server';
 
@@ -188,6 +195,7 @@ beforeEach(() => {
   mocks.upsert.mockResolvedValue('synthetic-server');
   mocks.writeCap.mockReturnValue(null);
   mocks.hasCap.mockResolvedValue(false);
+  mocks.requireCap.mockResolvedValue(null);
   mocks.moduleStates.mockReturnValue({});
   mocks.orgAppsRows.mockResolvedValue([{ app: 'clinic' }, { app: 'extras' }]);
   mocks.perms.mockReturnValue([]);
@@ -450,6 +458,45 @@ describe('identity output through the actual hook and server POST', () => {
       expect(response.status).toBe(hasEdit ? 200 : 403);
       expect(resolve).toHaveBeenCalledTimes(hasEdit ? 1 : 0);
       expect(mocks.hasCap).toHaveBeenCalledWith(expect.anything(), 'scheduling', 'edit');
+    },
+  );
+
+  it.each([
+    ['crm_contact', { crm: 'edit', projects: 'view' }, 200, true],
+    ['sales_order', { crm: 'edit', projects: 'view' }, 403, true],
+    ['crm_contact', { crm: 'view', projects: 'edit' }, 403, false],
+  ] as const)(
+    'reassigns %s in My Work with %o: %i (route reached: %s)',
+    async (docType, grants, status, reached) => {
+      const actual = await vi.importActual<typeof import('$server/services/rbac.service')>(
+        '$server/services/rbac.service',
+      );
+      const can = (module: string, action: string) =>
+        (grants as Record<string, string>)[module] === action;
+      mocks.writeCap.mockImplementation(actual.apiWriteCapability);
+      mocks.identity.mockResolvedValue({ locals: { user, tenantCtx: ctx }, bypassGate: false });
+      mocks.hasCap.mockImplementation(async (_l: unknown, module: string, action: string) =>
+        can(module, action),
+      );
+      mocks.requireCap.mockImplementation(async (_l: unknown, module: string, action: string) => {
+        if (!can(module, action)) throw error(403, `${module}: ${action} required`);
+      });
+      mocks.reassign.mockResolvedValue('ok');
+      const input = event('/api/work/reassign', 'PATCH');
+      input.request = new Request(input.url, {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ docType, docId: 'fixture-doc', newOwner: 'colleague' }),
+      });
+      const resolve = vi.fn(async (ev: RequestEvent) =>
+        reassignWork(ev as Parameters<typeof reassignWork>[0]),
+      );
+      const answer = await Promise.resolve(runHook({ event: input, resolve })).catch(
+        (e: { status: number }) => e,
+      );
+      expect(answer.status).toBe(status);
+      expect(resolve).toHaveBeenCalledTimes(reached ? 1 : 0);
+      expect(mocks.reassign).toHaveBeenCalledTimes(status === 200 ? 1 : 0);
     },
   );
 
