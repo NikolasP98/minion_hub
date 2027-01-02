@@ -1,3 +1,8 @@
+import {
+  DEV_GATEWAY_COOKIE,
+  DEV_GATEWAY_UNSELECTED,
+  setTabDevGateway,
+} from '$lib/dev-gateway-selection';
 import type { Host } from '$lib/types/host';
 import type { BuildChannel, ChannelEndpoint } from '$lib/types/host';
 import { uuid } from '@minion-stack/shared';
@@ -29,9 +34,8 @@ function writeChannelCookie(channel: BuildChannel | null) {
     : `${BUILD_CHANNEL_COOKIE}=; path=/; Max-Age=0; SameSite=Lax`;
 }
 
-const DEV_GATEWAY_COOKIE = 'minion-dev-gateway';
-
 export function writeDevGatewayPick(id: string | null) {
+  setTabDevGateway(id);
   document.cookie =
     id === null
       ? `${DEV_GATEWAY_COOKIE}=; path=/; Max-Age=0; SameSite=Lax`
@@ -256,6 +260,12 @@ export function selectChannel(channel: BuildChannel): boolean {
   local.activeChannel = channel;
   writeChannelCookie(channel);
   if (channel === 'prd' && typeof document !== 'undefined') writeDevGatewayPick(null);
+  if (
+    channel === 'dev' &&
+    (hasDevChoices || hostsState.hosts.filter((host) => host.channel === 'dev').length > 1)
+  ) {
+    setTabDevGateway(DEV_GATEWAY_UNSELECTED);
+  }
   if (typeof sessionStorage !== 'undefined') {
     sessionStorage.setItem(BUILD_CHANNEL_KEY, channel);
   }
@@ -331,6 +341,7 @@ export function loadHosts(): void {
     readChannelPick() !== 'prd' &&
     (hostsState.devGatewayPickRejected || hostsState.devGatewayNeedsPick)
   ) {
+    if (!hostsState.devGatewayPickRejected) setTabDevGateway(DEV_GATEWAY_UNSELECTED);
     local.activeChannel = 'dev';
     local.activeHostId = null;
     return;
@@ -346,8 +357,12 @@ export function loadHosts(): void {
     if (pick && pick !== chosen.channel && typeof sessionStorage !== 'undefined') {
       sessionStorage.removeItem(BUILD_CHANNEL_KEY);
     }
+    const selected = devGatewayData()?.devGateways?.find(
+      (candidate) => candidate.serverId === devGatewayData()?.devGatewaySelected,
+    );
+    setTabDevGateway(chosen.channel === 'dev' ? (selected?.id ?? null) : null);
     local.activeChannel = chosen.channel;
-    writeChannelCookie(chosen.channel);
+    if (chosen.channel === 'prd' || !selected) writeChannelCookie(chosen.channel);
     local.activeHostId = chosen.serverId;
     return;
   }

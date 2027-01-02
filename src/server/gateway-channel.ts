@@ -27,8 +27,6 @@ import type { GatewayChannel } from './services/gateway.pg.service';
  *  re-checked server-side against `gateway.org_id`. */
 export const BUILD_CHANNEL_COOKIE = 'minion-build-channel';
 
-export const DEV_GATEWAY_COOKIE = 'minion-dev-gateway';
-
 const store = new AsyncLocalStorage<{
   channel: GatewayChannel;
   devGatewayId: string | null;
