@@ -1,7 +1,10 @@
 import { supabaseAdmin } from '$server/supabase';
 import type { LoadCtx } from './types';
 import type { OrgKind } from '$lib/org-kind';
-import { loadCanonicalMemberships } from '$server/services/canonical-directory.service';
+import {
+  loadCanonicalMemberships,
+  type CanonicalOrganizationMembership,
+} from '$server/services/canonical-directory.service';
 
 export interface OrganizationEntry {
   id: string;
@@ -27,25 +30,27 @@ export interface OrganizationsBundle {
  * `organizations`, keyed by the Supabase profile id (`auth.uid()` =
  * `user.supabaseId`). Turso is no longer consulted — Supabase is the single
  * tenancy store (self-host now runs a Supabase stack too).
+ * `memberships` = the list this request's identity step already read.
  */
 export async function loadOrganizationsForUser(
   ctx: LoadCtx,
   _userId: string,
+  memberships?: CanonicalOrganizationMembership[],
 ): Promise<OrganizationsBundle> {
   const activeOrgId = ctx.session?.activeOrganizationId ?? ctx.tenantCtx?.tenantId ?? null;
   const supabaseId = ctx.user?.supabaseId;
   if (!supabaseId) return { organizations: [], activeOrgId };
 
-  const organizations: OrganizationEntry[] = (await loadCanonicalMemberships(supabaseId)).map(
-    (org) => ({
-      id: org.id,
-      name: org.name,
-      slug: org.slug,
-      kind: org.kind === 'personal' ? 'personal' : 'business',
-      role: org.role,
-      onboardedAt: org.onboarded_at,
-    }),
-  );
+  const organizations: OrganizationEntry[] = (
+    memberships ?? (await loadCanonicalMemberships(supabaseId))
+  ).map((org) => ({
+    id: org.id,
+    name: org.name,
+    slug: org.slug,
+    kind: org.kind === 'personal' ? 'personal' : 'business',
+    role: org.role,
+    onboardedAt: org.onboarded_at,
+  }));
 
   return { organizations, activeOrgId: activeOrgId ?? organizations[0]?.id ?? null };
 }

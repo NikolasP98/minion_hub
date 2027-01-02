@@ -1332,12 +1332,13 @@ export const NATIVE_POSTGRES_MANIFEST = {
     },
     {
       file: 'src/server/services/role-simulation.sql.integration.test.ts',
-      minimumAssertions: 9,
+      minimumAssertions: 10,
       requiredBehaviors: [
         'role simulation native session admission rejects foreign roles and non-admin actors without changing membership',
         'role simulation native session admission clears simulation on a legitimate organization switch without changing membership',
         'role simulation native session admission keeps mode rows inaccessible to browser database roles',
         'role simulation native session admission ignores warmed real-role rows after a policy commit without cache invalidation',
+        'role simulation native session admission gives the app shell the role state of this request, read fresh after a role change',
         'role simulation native session admission serializes concurrent first Starts, replaces roles and atomically records actual identity',
         'role simulation native session admission reads the committed generation after waiting behind an in-progress transition lock',
         'role simulation native session admission restricts expired mode until Finish, then rotates off generation and restores an authorized original URL',

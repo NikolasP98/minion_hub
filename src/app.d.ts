@@ -41,6 +41,10 @@ declare global {
       requestCapabilities?: import('$server/auth/effective-authority').RequestCapabilityScope;
       actualUser?: Locals['user'];
       roleSimulation?: import('$lib/role-simulation').RoleSimulationState;
+      /** Role picker catalog read during this request's own admission; set only when the (app) layout loads. */
+      shellRoleSimulation?: import('$lib/role-simulation').RoleSimulationState;
+      /** The user's organizations as read by this request's identity step (GET/HEAD only). */
+      memberships?: import('$server/services/canonical-directory.service').CanonicalOrganizationMembership[];
       user?: {
         id: string;
         supabaseId?: string;
