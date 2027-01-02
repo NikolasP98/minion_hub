@@ -46,6 +46,7 @@ import {
   type ReceiptPeriodEvaluation,
 } from './stock-corrections.logic';
 import {
+  holdsTeamRole,
   resolveFreshCapabilitiesReadOnlyInTransaction,
   resolveFreshOperatorCapabilitiesForWriteInTransaction,
 } from './rbac.service';
@@ -263,7 +264,7 @@ export const personActor = (ctx: CoreCtx, name: string | null): LockActor => ({
   name,
 });
 
-/** Owner check inside the caller's write transaction (membership role, same read as spec 124's `owner_required`). */
+/** Owner check inside the caller's write transaction (the Team role, same rule as spec 124's `owner_required`). */
 export async function assertOwnerInTx(tx: CoreTx, ctx: CoreCtx): Promise<string> {
   if (!ctx.profileId || !UUID_RE.test(ctx.profileId))
     throw new CorrectionError('an authenticated profile is required', 'forbidden');
@@ -273,7 +274,7 @@ export async function assertOwnerInTx(tx: CoreTx, ctx: CoreCtx): Promise<string>
       ctx.tenantId,
       ctx.profileId,
     );
-    if (caps.membershipRole !== 'owner')
+    if (!holdsTeamRole(caps, 'owner'))
       throw new CorrectionError('only an owner can change record locks', 'owner_required');
   } catch (e) {
     if (e instanceof OperatorAuthorityError) {
@@ -310,17 +311,15 @@ async function readOwner(ctx: CoreCtx): Promise<boolean> {
   // The nonlocking authority bridge requires a READ ONLY REPEATABLE READ snapshot.
   return getOrgTransactionDb(ctx.db).transaction(async (tx) => {
     await tx.execute(sql`SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY`);
-    return withOrgCoreTransaction(
-      ctx,
-      tx as unknown as CoreTx,
-      async (t) =>
-        (
-          await resolveFreshCapabilitiesReadOnlyInTransaction(
-            t,
-            ctx.tenantId,
-            ctx.profileId as string,
-          )
-        ).membershipRole === 'owner',
+    return withOrgCoreTransaction(ctx, tx as unknown as CoreTx, async (t) =>
+      holdsTeamRole(
+        await resolveFreshCapabilitiesReadOnlyInTransaction(
+          t,
+          ctx.tenantId,
+          ctx.profileId as string,
+        ),
+        'owner',
+      ),
     );
   });
 }
