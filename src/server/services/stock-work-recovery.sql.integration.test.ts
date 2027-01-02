@@ -17,7 +17,6 @@ const boundary = vi.hoisted(() => ({
   failEvent: false,
   refusePosting: false,
   refuseCancel: false,
-  stockDisabled: false,
 }));
 vi.mock('$server/db/pg-client', () => ({
   getCoreDb: boundary.db,
@@ -70,9 +69,9 @@ vi.mock('./stock-accruals.service', async (original) => {
   };
 });
 vi.mock('./naming-series', () => ({ nextSerialId: async () => `FIXTURE-${randomUUID()}` }));
-vi.mock('./modules.service', () => ({
-  isModuleEnabled: async (_ctx: unknown, module: string) =>
-    module !== 'stock' || !boundary.stockDisabled,
+vi.mock('./modules.service', async (original) => ({
+  ...(await original<typeof import('./modules.service')>()),
+  isModuleEnabled: async () => true,
 }));
 vi.mock('$lib/server/gateway-rpc', () => ({
   gatewayCallForOrg: vi.fn(() => {
@@ -103,6 +102,7 @@ import {
   type JobExecution,
 } from './bg-runtime';
 import { advanceStockWork } from './stock-work-jobs.service';
+import { setModuleEnabled } from './modules.service';
 import { previewCompletion, completeBooking } from './booking-completion.service';
 import { withOrgCore } from '$server/db/with-org-core';
 import { admitStockWorkInTx } from './stock-work-intents.service';
@@ -160,7 +160,6 @@ beforeEach(() => {
   boundary.failEvent = false;
   boundary.refusePosting = false;
   boundary.refuseCancel = false;
-  boundary.stockDisabled = false;
   registerJobHandler({ type: 'booking_stock', advance: advanceStockWork });
 });
 
@@ -368,6 +367,131 @@ describe.skipIf(Boolean(childDatabase))('prospective stock recovery', () => {
     ).toHaveLength(0);
   });
 
+  it('Stock Off settles an already recorded booking release once and cancels only its own prospective work', async () => {
+    const w = await world();
+    const other = await world();
+    const committed = await booking(w);
+    boundary.interrupt = true;
+    await setBookingStatus(w.ctx, committed.id, 'cancelled');
+    const prospective = await booking(w);
+    const neighbor = await booking(other);
+    const releaseJob = await currentJob(w.org, committed.id);
+    const prospectiveJob = await currentJob(w.org, prospective.id);
+    const neighborJob = await currentJob(other.org, neighbor.id);
+    const [count] =
+      await owner`insert into stk_counts(org_id,human_id,warehouse_id,counted_at,created_by)
+      values(${w.org},'FIXTURE-COUNT',${w.wh},now(),${w.profile}) returning id`;
+    await owner`insert into stk_count_lines(org_id,count_id,item_id,warehouse_id,counted_qty,system_qty)
+      values(${w.org},${count!.id},${w.item},${w.wh},19,20)`;
+
+    await setModuleEnabled(w.ctx, 'stock', false);
+    const acceptedWhileOff = await booking(w);
+    expect(
+      await owner`select job_id from stock_work_intents where org_id=${w.org} and source_id=${acceptedWhileOff.id}`,
+    ).toEqual([]);
+    await Promise.all([
+      recover(releaseJob, context(w.org, w.profile)),
+      recover(releaseJob, context(w.org, w.profile)),
+    ]);
+    expect(await recover(releaseJob)).toBe(false);
+    expect(
+      await owner`select status from stk_accruals where org_id=${w.org} and source_id=${committed.id}`,
+    ).toEqual([{ status: 'released' }]);
+    expect(await owner`select status,error from bg_jobs where id=${prospectiveJob}`).toEqual([
+      { status: 'cancelled', error: 'module_disabled' },
+    ]);
+    expect(await recover(neighborJob)).toBe(true);
+    await setModuleEnabled(w.ctx, 'stock', true);
+    expect(await recover(prospectiveJob)).toBe(false);
+    boundary.interrupt = true;
+    const fresh = await booking(w);
+    expect(await recover(await currentJob(w.org, fresh.id))).toBe(true);
+    expect(
+      await owner`select source_id from stk_accruals where org_id=${w.org} and source_id=${prospective.id}`,
+    ).toEqual([]);
+    expect(
+      await owner`select c.status,l.counted_qty::int as counted from stk_counts c join stk_count_lines l on l.count_id=c.id
+      where c.org_id=${w.org} and c.id=${count!.id}`,
+    ).toEqual([{ status: 'draft', counted: 19 }]);
+  });
+
+  it('Stock Off fences a prospective worker that already owns the job row through restore', async () => {
+    const w = await world();
+    boundary.interrupt = true;
+    const row = await booking(w);
+    const id = await currentJob(w.org, row.id);
+    const reached = Promise.withResolvers<void>();
+    const resume = Promise.withResolvers<void>();
+    registerJobHandler({
+      type: 'booking_stock',
+      advance: async (job, execution) => {
+        await execution.withOwnership(async () => {
+          reached.resolve();
+          await resume.promise;
+        });
+        return advanceStockWork(job, execution);
+      },
+    });
+    const running = recover(id, context(w.org, w.profile));
+    try {
+      await reached.promise;
+      const switchContext = context(w.org, w.profile);
+      await setModuleEnabled(switchContext, 'stock', false);
+      await setModuleEnabled(switchContext, 'stock', true);
+    } finally {
+      resume.resolve();
+      await running;
+    }
+    expect(await owner`select status,error from bg_jobs where id=${id}`).toEqual([
+      { status: 'cancelled', error: 'module_disabled' },
+    ]);
+    expect(
+      await owner`select id from stk_accruals where org_id=${w.org} and source_id=${row.id}`,
+    ).toEqual([]);
+  });
+
+  it('admits Stock work while another transaction holds the Stock write lock', async () => {
+    const w = await world();
+    const holder = context(w.org, w.profile);
+    const held = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const holding = withOrgCore(holder, async (tx) => {
+      await lockStockWrite(tx, holder);
+      held.resolve();
+      await release.promise;
+    });
+    holding.catch(held.reject);
+    try {
+      await held.promise;
+      boundary.interrupt = true;
+      const row = await booking(w);
+      expect(
+        await owner`select state from stock_work_intents where org_id=${w.org} and source_id=${row.id}`,
+      ).toEqual([{ state: 'pending' }]);
+    } finally {
+      release.resolve();
+      await holding;
+    }
+  }, 20_000);
+
+  it('Stock Off blocks a recorded release whose booking is live again', async () => {
+    const w = await world();
+    const row = await booking(w);
+    const [before] = await owner`select status from sched_bookings where id=${row.id}`;
+    boundary.interrupt = true;
+    await setBookingStatus(w.ctx, row.id, 'cancelled');
+    const id = await currentJob(w.org, row.id);
+    await setModuleEnabled(w.ctx, 'stock', false);
+    await owner`update sched_bookings set status=${before!.status} where id=${row.id}`;
+    await recover(id);
+    expect(
+      await owner`select state,error from stock_work_intents where org_id=${w.org} and source_id=${row.id}`,
+    ).toEqual([{ state: 'blocked', error: 'stock_obligation_source_changed' }]);
+    expect(
+      await owner`select status from stk_accruals where org_id=${w.org} and source_id=${row.id}`,
+    ).toEqual([{ status: 'open' }]);
+  });
+
   it('cancellation before creation recovery prevents the older job from reserving stock', async () => {
     const w = await world();
     boundary.interrupt = true;
@@ -387,29 +511,73 @@ describe.skipIf(Boolean(childDatabase))('prospective stock recovery', () => {
   it('operations accepted with stock disabled do not become work when stock is enabled later', async () => {
     const w = await world();
     await owner`insert into app_modules(org_id,module_id,enabled) values(${w.org},'stock',false)`;
-    boundary.stockDisabled = true;
+    // A stale advisory read of the switch is still On. Transactional admission owns the decision.
     await booking(w);
     await openShift(w.ctx, { openingFloat: {}, actor: { id: w.profile, name: null } });
     const settings = await getPosSettings(w.ctx);
-    const result = await submitTicket(w.ctx, {
+    const input = {
       ticketId: randomUUID(),
       paymentPolicyRevision: settings.paymentPolicyRevision,
       lines: [
-        { kind: 'product', finProductId: w.product, description: 'Fixture', qty: 1, unitPrice: 1 },
+        {
+          kind: 'product' as const,
+          finProductId: w.product,
+          description: 'Fixture',
+          qty: 1,
+          unitPrice: 1,
+        },
       ],
       payments: [{ method: 'cash', amount: 1, tendered: 1 }],
       actor: { id: w.profile, name: null },
-    });
+    };
+    const result = await submitTicket(w.ctx, input);
     expect(result.stockWarning).toBeNull();
     await owner`update app_modules set enabled=true where org_id=${w.org} and module_id='stock'`;
-    boundary.stockDisabled = false;
+    expect((await submitTicket(w.ctx, input)).replayed).toBe(true);
     expect(await owner`select id from sched_bookings where org_id=${w.org}`).toHaveLength(1);
     expect(await owner`select id from pos_payments where org_id=${w.org}`).toHaveLength(1);
+    expect(
+      await owner`select id from stk_entries where org_id=${w.org} and type='issue'`,
+    ).toHaveLength(0);
     expect(await owner`select id from stk_accruals where org_id=${w.org}`).toHaveLength(0);
     expect(await owner`select id from bg_jobs where tenant_id=${w.org}`).toHaveLength(0);
     expect(
       await owner`select source_id from stock_work_intents where org_id=${w.org}`,
     ).toHaveLength(0);
+  });
+
+  it('the manual retry posts the stock of a sale accepted while Stock was off, once a person asks', async () => {
+    const w = await world();
+    await owner`insert into app_modules(org_id,module_id,enabled) values(${w.org},'stock',false)`;
+    await openShift(w.ctx, { openingFloat: {}, actor: { id: w.profile, name: null } });
+    const settings = await getPosSettings(w.ctx);
+    const actor = { id: w.profile, name: null };
+    const { ticket } = await submitTicket(w.ctx, {
+      ticketId: randomUUID(),
+      paymentPolicyRevision: settings.paymentPolicyRevision,
+      lines: [
+        {
+          kind: 'product' as const,
+          finProductId: w.product,
+          description: 'Fixture',
+          qty: 1,
+          unitPrice: 1,
+        },
+      ],
+      payments: [{ method: 'cash', amount: 1, tendered: 1 }],
+      actor,
+    });
+    await owner`update app_modules set enabled=true where org_id=${w.org} and module_id='stock'`;
+    // Nothing posts by itself after the switch.
+    expect(
+      await owner`select id from stk_entries where org_id=${w.org} and type='issue'`,
+    ).toHaveLength(0);
+    const posted = await postTicketStock(w.ctx, ticket.id, actor);
+    expect(posted.entryId).toBeTruthy();
+    expect((await postTicketStock(w.ctx, ticket.id, actor)).entryId).toBe(posted.entryId);
+    expect(
+      await owner`select id from stk_entries where org_id=${w.org} and type='issue'`,
+    ).toHaveLength(1);
   });
 
   it('owning transaction failure commits neither booking nor intent nor job', async () => {
@@ -782,6 +950,34 @@ describe.skipIf(Boolean(childDatabase))('prospective stock recovery', () => {
   const onHand = async (org: string) =>
     Number((await owner`select sum(qty_delta) as qty from stk_ledger where org_id=${org}`)[0]!.qty);
   const closed = [{ state: 'superseded', error: null }];
+
+  it('Stock Off posts a committed sale once after an interrupted and reclaimed attempt', async () => {
+    const w = await world();
+    const s = await sale(w);
+    boundary.interrupt = true;
+    await s.charge();
+    const id = await currentJob(w.org, s.id);
+    expect(await onHand(w.org)).toBe(20);
+    await active.run(fallback, () => advanceJob(id));
+    expect(await owner`select status,attempts from bg_jobs where id=${id}`).toEqual([
+      { status: 'running', attempts: 1 },
+    ]);
+    await owner`update bg_jobs set lease_until=0 where id=${id}`;
+    await setModuleEnabled(w.ctx, 'stock', false);
+    boundary.rejectStock = false;
+    await expect(postTicketStock(w.ctx, s.id, { id: w.profile, name: null })).rejects.toMatchObject(
+      { code: 'module_disabled' },
+    );
+    await Promise.all([
+      recover(id, context(w.org, w.profile)),
+      recover(id, context(w.org, w.profile)),
+    ]);
+    expect(await onHand(w.org)).toBe(19);
+    expect(await work(w.org)).toEqual([{ state: 'settled', error: null }]);
+    await setModuleEnabled(w.ctx, 'stock', true);
+    expect(await recover(id)).toBe(false);
+    expect(await onHand(w.org)).toBe(19);
+  });
 
   it('voiding a sale whose stock was refused closes its stock work', async () => {
     const w = await world(),

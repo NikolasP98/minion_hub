@@ -11,4 +11,6 @@ vi.mock('$server/services/stock-work-intents.service', () => ({
   pendingBookingStockBasisInTx: async () => null,
   readBookingStockWorkInTx: async () => null,
   stockWorkEnabledInTx: async () => true,
+  stockWorkSwitchOnTx: async () => true,
+  hasRecordedSaleStockWorkTx: async () => true,
 }));

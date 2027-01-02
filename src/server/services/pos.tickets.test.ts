@@ -53,6 +53,7 @@ vi.mock('./stock.service', () => ({
   // Same-transaction seams (spec 124) delegate to the same mocks, so the flow assertions stay valid.
   listAllComponentEdgesInTx: (_tx: unknown, ctx: unknown) => listAllComponentEdgesMock(ctx),
   lockStockWrite: async () => ({}),
+  assertStockModulesEnabledInTx: async () => undefined,
   assertStockWriteGuard: () => undefined,
   createSourcedIssueInTx: (_tx: unknown, ctx: unknown, _guard: unknown, input: unknown) =>
     createSourcedIssueMock(ctx, input),
