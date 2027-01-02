@@ -6,26 +6,33 @@ import '$server/finance/connectors/susii-connector'; // self-registers the 'susi
 import { SusiiPagingError, SusiiResponseError } from '$server/finance/connectors/susii-client';
 import { isSusiiEnabled } from './finance-availability';
 import '$server/finance/connectors/sunat-sire-connector'; // self-registers the 'sunat-sire' connector
-import {
-  getSource,
-  upsertInvoicesBatch,
-  loadProductMap,
-  bustFinanceCache,
-  setSourceSync,
-} from './finance.service';
+import { getSource, loadProductMap, bustFinanceCache } from './finance.service';
 import { decryptCreds } from './finance-secrets';
 import { overlapSince, nowIso } from './finance-sync.helpers';
 import {
   claimJobForAdvance,
   getJobById,
-  heartbeat,
-  isCancelRequested,
-  finishJob,
   enqueueJob,
-  commitSusiiStep,
+  commitSyncStep,
 } from './finance-sync-jobs.service';
 import { reconcileParties } from './party.service';
 import { reconcileOrdersToInvoices } from './sales.service';
+
+/**
+ * Count once, for the progress percentage. Counting can take minutes, so the total is saved and the
+ * claim renewed before the first page. Returns null when the job was cancelled or taken over.
+ */
+async function saveTotal(
+  ctx: CoreCtx,
+  job: FinSyncJob,
+  connector: FinanceConnector,
+  pull: PullOpts,
+): Promise<FinSyncJob | null> {
+  if (job.total != null || !connector.count) return job;
+  const counted = (await connector.count(pull).catch(() => null)) ?? null;
+  const current = await retryOnPoolDrop(() => commitSyncStep(ctx, job, { counted }));
+  return current?.status === 'running' ? current : null;
+}
 
 /**
  * Advance one sync job by pulling pages until the source is drained, the time
@@ -43,19 +50,17 @@ export async function advanceJob(
   const provider = job.provider;
 
   if (provider === 'susii' && !(await isSusiiEnabled(ctx))) {
-    await commitSusiiStep(ctx, job, { error: 'Susii is off.' });
+    await commitSyncStep(ctx, job, { error: 'Susii is off.' });
     return;
   }
   const source = await getSource(ctx, provider);
   if (!source || !source.enabled) {
-    await finishJob(ctx, jobId, 'failed', { error: 'source disabled or missing' });
+    await commitSyncStep(ctx, job, { error: 'source disabled or missing' });
     return;
   }
   const connector = getConnector(provider);
   if (!connector) {
-    await finishJob(ctx, jobId, 'failed', {
-      error: `no connector registered for provider ${provider}`,
-    });
+    await commitSyncStep(ctx, job, { error: `no connector registered for provider ${provider}` });
     return;
   }
   const refs = (source.secretRefs ?? {}) as Record<string, unknown>;
@@ -64,8 +69,7 @@ export async function advanceJob(
     return;
   }
   if (!refs.ciphertext || !refs.iv) {
-    await setSourceSync(ctx, provider, { watermark: source.watermark ?? '', status: 'failed' });
-    await finishJob(ctx, jobId, 'failed', { error: 'no credentials configured' });
+    await commitSyncStep(ctx, job, { error: 'no credentials configured' });
     return;
   }
   const creds = decryptCreds(String(refs.ciphertext), String(refs.iv));
@@ -107,55 +111,35 @@ export async function advanceJob(
   // Watermark target = when THIS backfill began (advance-only; overlapSince covers the edge).
   const watermarkTarget = job.startedAt ? new Date(job.startedAt).toISOString() : nowIso();
 
-  let processed = job.processed;
-  let total = job.total;
-  let cursor: string | null = job.pageCursor ?? null;
   const deadline = Date.now() + opts.budgetMs;
 
-  // Seed the % baseline once.
-  if (total == null && connector.count) {
-    total = await connector.count({ config, secrets, since }).catch(() => null);
-    if (total != null) await heartbeat(ctx, jobId, { processed, total, pageCursor: cursor });
-  }
-
+  const counted = await saveTotal(ctx, job, connector, { config, secrets, since });
+  if (!counted) return;
+  let expected = counted;
+  const { total } = counted;
   const productMap = await loadProductMap(ctx);
 
   try {
-    for await (const page of connector.pullPages({ config, secrets, since, cursor })) {
-      // Each per-page DB op survives ONE transient pooler drop (CONNECTION_CLOSED):
-      // ~114 round-trips over a full sync, any one of which was previously fatal.
-      // All three are idempotent/atomic, so a retry is safe. ponytail: hot-loop
-      // only — a rarer drop on setup/finish self-heals via the cron stale-resume.
-      if (await retryOnPoolDrop(() => isCancelRequested(ctx, jobId))) {
-        await finishJob(ctx, jobId, 'cancelled');
-        return;
-      }
-      try {
-        await retryOnPoolDrop(() => upsertInvoicesBatch(ctx, page.invoices, productMap)); // one tx for the whole page (atomic)
-        processed += page.invoices.length;
-      } catch (e) {
-        throw e instanceof Error ? e : new Error('batch upsert failed'); // page tx rolled back; cursor preserved
-      }
-      // A page is already committed even if heartbeat fails or this invocation
-      // yields. Publish its cache invalidation before either boundary.
+    for await (const page of connector.pullPages({
+      config,
+      secrets,
+      since,
+      cursor: job.pageCursor,
+    })) {
+      // Survives ONE transient pooler drop (CONNECTION_CLOSED): a full sync makes ~114 round-trips.
+      // If the lost answer was a commit, the retry finds the claim moved on and the cron resumes.
+      const current = await retryOnPoolDrop(() =>
+        commitSyncStep(ctx, expected, { page, total, productMap, watermark: watermarkTarget }),
+      );
       await bustFinanceCache(ctx);
-      cursor = page.cursor;
-      await retryOnPoolDrop(() => heartbeat(ctx, jobId, { processed, total, pageCursor: cursor }));
-      if (cursor == null) {
-        await setSourceSync(ctx, provider, { watermark: watermarkTarget, status: 'success' });
-        await finishJob(ctx, jobId, 'succeeded');
-        return;
-      }
+      if (current?.status !== 'running') return; // finished, cancelled or taken over
+      expected = current;
       if (Date.now() > deadline) return;
     }
-    await setSourceSync(ctx, provider, { watermark: watermarkTarget, status: 'success' });
-    await finishJob(ctx, jobId, 'succeeded');
+    await commitSyncStep(ctx, expected, { total, productMap, watermark: watermarkTarget });
     await bustFinanceCache(ctx);
   } catch (e) {
-    await setSourceSync(ctx, provider, { watermark: source.watermark ?? '', status: 'failed' });
-    await finishJob(ctx, jobId, 'failed', {
-      error: e instanceof Error ? e.message : 'sync failed',
-    });
+    await commitSyncStep(ctx, expected, { error: e instanceof Error ? e.message : 'sync failed' });
   }
 }
 
@@ -178,11 +162,14 @@ async function advanceSusiiJob(
       secrets: { username, password },
       since: overlapSince(source.watermark),
     };
-    const total = expected.total ?? (await connector.count?.(pull).catch(() => null)) ?? null;
+    const counted = await saveTotal(ctx, job, connector, pull);
+    if (!counted) return;
+    expected = counted;
+    const { total } = counted;
     const productMap = await loadProductMap(ctx);
     for await (const page of connector.pullPages({ ...pull, cursor: expected.pageCursor })) {
       const current = await retryOnPoolDrop(() =>
-        commitSusiiStep(ctx, expected, {
+        commitSyncStep(ctx, expected, {
           page,
           total,
           productMap,
@@ -199,7 +186,7 @@ async function advanceSusiiJob(
       await bustFinanceCache(ctx);
       if (Date.now() > deadline) return;
     }
-    const final = await commitSusiiStep(ctx, expected, { total, productMap, watermark });
+    const final = await commitSyncStep(ctx, expected, { total, productMap, watermark });
     if (final?.status === 'succeeded') {
       await reconcileSusiiCustomers(ctx);
       await bustFinanceCache(ctx);
@@ -211,7 +198,7 @@ async function advanceSusiiJob(
         type: error instanceof Error ? error.constructor.name : typeof error,
       });
     }
-    await commitSusiiStep(ctx, expected, {
+    await commitSyncStep(ctx, expected, {
       error: knownError ? error.message : 'Susii import failed.',
     });
   }

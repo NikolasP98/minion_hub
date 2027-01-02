@@ -1,5 +1,5 @@
 import { rejectSimulatedDelegation } from '$server/auth/effective-authority';
-import { and, desc, eq, inArray, lt, ne, or, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, lt, or, sql } from 'drizzle-orm';
 import { withOrgCore } from '$server/db/with-org-core';
 import { getCoreDb } from '$server/db/pg-client';
 import type { CoreCtx } from '$server/auth/core-ctx';
@@ -144,36 +144,6 @@ export function claimJobForAdvance(ctx: CoreCtx, jobId: string): Promise<FinSync
   });
 }
 
-export async function heartbeat(
-  ctx: CoreCtx,
-  jobId: string,
-  patch: { processed: number; total?: number | null; pageCursor: string | null },
-): Promise<void> {
-  await withOrgCore(ctx, (tx) =>
-    tx
-      .update(finSyncJobs)
-      .set({
-        processed: patch.processed,
-        ...(patch.total != null ? { total: patch.total } : {}),
-        pageCursor: patch.pageCursor,
-        heartbeatAt: sql`now()`,
-        updatedAt: sql`now()`,
-      })
-      .where(and(eq(finSyncJobs.id, jobId), eq(finSyncJobs.orgId, ctx.tenantId))),
-  );
-}
-
-export async function isCancelRequested(ctx: CoreCtx, jobId: string): Promise<boolean> {
-  return withOrgCore(ctx, async (tx) => {
-    const [row] = await tx
-      .select({ cancelRequested: finSyncJobs.cancelRequested })
-      .from(finSyncJobs)
-      .where(and(eq(finSyncJobs.id, jobId), eq(finSyncJobs.orgId, ctx.tenantId)))
-      .limit(1);
-    return row?.cancelRequested === true;
-  });
-}
-
 export async function requestCancel(ctx: CoreCtx, provider: string): Promise<void> {
   if (provider === 'susii') {
     await withOrgCore(ctx, async (tx) => {
@@ -197,44 +167,24 @@ export async function requestCancel(ctx: CoreCtx, provider: string): Promise<voi
   );
 }
 
-export async function finishJob(
-  ctx: CoreCtx,
-  jobId: string,
-  status: 'succeeded' | 'failed' | 'cancelled',
-  opts: { error?: string } = {},
-): Promise<void> {
-  await withOrgCore(ctx, (tx) =>
-    tx
-      .update(finSyncJobs)
-      .set({
-        status,
-        error: opts.error ?? null,
-        finishedAt: sql`now()`,
-        heartbeatAt: sql`now()`,
-        updatedAt: sql`now()`,
-      })
-      .where(
-        and(
-          eq(finSyncJobs.id, jobId),
-          eq(finSyncJobs.orgId, ctx.tenantId),
-          or(ne(finSyncJobs.provider, 'susii'), eq(finSyncJobs.status, 'running')),
-        ),
-      ),
-  );
-}
-
-type SusiiStep =
+type SyncStep =
   | { page?: PullPage; total: number | null; productMap: Map<string, string>; watermark: string }
+  | { counted: number | null }
   | { error: string };
 
-/** A Susii page, its progress and final status share one transaction. */
-export function commitSusiiStep(ctx: CoreCtx, expected: FinSyncJob, step: SusiiStep) {
+/**
+ * A page, its progress and the final status share one transaction, and only the worker whose claim
+ * is still the current one may commit it. `counted` saves the total before the first page. Every
+ * step renews the claim. Returns null when the job was taken over or ended.
+ */
+export function commitSyncStep(ctx: CoreCtx, expected: FinSyncJob, step: SyncStep) {
   return withOrgCore(ctx, async (tx) => {
-    await lockFinanceImport(tx, ctx.tenantId);
+    const { provider } = expected;
+    if (provider === 'susii') await lockFinanceImport(tx, ctx.tenantId);
     const where = and(
       eq(finSyncJobs.id, expected.id),
       eq(finSyncJobs.orgId, ctx.tenantId),
-      eq(finSyncJobs.provider, 'susii'),
+      eq(finSyncJobs.provider, provider),
     );
     const [current] = await tx.select().from(finSyncJobs).where(where).for('update');
     if (
@@ -244,7 +194,7 @@ export function commitSusiiStep(ctx: CoreCtx, expected: FinSyncJob, step: SusiiS
     )
       return null;
 
-    if (!(await isSusiiEnabled(ctx, tx))) {
+    if (provider === 'susii' && !(await isSusiiEnabled(ctx, tx))) {
       await cancelSusiiJobs(tx, ctx.tenantId);
       return null;
     }
@@ -254,7 +204,7 @@ export function commitSusiiStep(ctx: CoreCtx, expected: FinSyncJob, step: SusiiS
       ? 'cancelled'
       : 'error' in step
         ? 'failed'
-        : step.page?.cursor
+        : 'counted' in step || step.page?.cursor
           ? 'running'
           : 'succeeded';
     const page = !current.cancelRequested && 'page' in step ? step.page : undefined;
@@ -268,6 +218,7 @@ export function commitSusiiStep(ctx: CoreCtx, expected: FinSyncJob, step: SusiiS
         ...(status !== 'running' ? { finishedAt: now } : {}),
         ...('error' in step && status === 'failed' ? { error: step.error } : {}),
         ...('total' in step && !current.cancelRequested ? { total: step.total } : {}),
+        ...('counted' in step ? { total: step.counted } : {}),
         ...(page
           ? { pageCursor: page.cursor, processed: current.processed + page.invoices.length }
           : {}),
@@ -284,7 +235,7 @@ export function commitSusiiStep(ctx: CoreCtx, expected: FinSyncJob, step: SusiiS
           lastSyncAt: now,
           updatedAt: now,
         })
-        .where(and(eq(finSources.orgId, ctx.tenantId), eq(finSources.provider, 'susii')));
+        .where(and(eq(finSources.orgId, ctx.tenantId), eq(finSources.provider, provider)));
     }
     return updated;
   });

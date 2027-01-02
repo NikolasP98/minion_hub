@@ -5,7 +5,6 @@ import {
   getActiveJob,
   claimJobForAdvance,
   requestCancel,
-  isCancelRequested,
 } from './finance-sync-jobs.service';
 
 vi.mock('./finance-availability', () => ({
@@ -71,10 +70,5 @@ describe('cancel', () => {
     resolve([]);
     await requestCancel(ctx(db), 'susii');
     expect(db.update).toHaveBeenCalled();
-  });
-  it('isCancelRequested reads the flag', async () => {
-    const { db, resolve } = createMockDb();
-    resolve([{ cancelRequested: true }]);
-    expect(await isCancelRequested(ctx(db), 'job-1')).toBe(true);
   });
 });

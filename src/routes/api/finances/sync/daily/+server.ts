@@ -18,7 +18,7 @@ const MONITOR_WEBHOOK_TIMEOUT_MS = 5_000;
 
 /**
  * Shout when the daily money sync fails. `advanceJob` deliberately swallows its
- * error (finance-sync.service.ts — catch → finishJob('failed')), so a broken
+ * error (finance-sync.service.ts — catch → commitSyncStep({ error })), so a broken
  * provider only ever lands in a `fin_sync_jobs` row nobody reads: in Aug 2026
  * SUSII rejected our login for 14 consecutive days and the finances screens
  * served stale money data the whole time, unnoticed. Reads the job back rather
