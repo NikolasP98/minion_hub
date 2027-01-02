@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import postgres from 'postgres';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { assertPackageMetadataPrivileges } from '../../../scripts/qc/package-metadata-privileges';
 import {
   BASELINE,
   BOOKING_A,
@@ -188,6 +189,7 @@ describe('notification legacy reconciliation against PostgreSQL', () => {
       expect(result.code, result.stderr).toBe(0);
       expect(result.stdout).toContain(`db:migrate — applying ${TARGET_VERSION}`);
       await assertCanonicalCatalog(child.db);
+      await assertPackageMetadataPrivileges(child.db);
       const projectionCatalog = await child.db.begin((tx) => readNotificationProjectionCatalog(tx));
       expect(notificationProjectionCatalogMatches(projectionCatalog)).toBe(true);
 
