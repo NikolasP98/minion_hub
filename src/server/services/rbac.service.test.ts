@@ -596,10 +596,15 @@ describe('apiWriteCapability — central hooks write guard mapping', () => {
     });
   });
   test('work + workforce map to projects (no /api/work ↔ /api/workforce collision)', () => {
-    expect(apiWriteCapability('/api/work/reassign', 'PATCH')).toEqual({
-      module: 'projects',
-      action: 'edit',
-    });
+    for (const [path, method] of [
+      ['/api/work/tasks', 'PATCH'],
+      ['/api/work/reassign', 'POST'],
+      ['/api/work/reassign/other', 'PATCH'],
+    ])
+      expect(apiWriteCapability(path, method), `${method} ${path}`).toEqual({
+        module: 'projects',
+        action: 'edit',
+      });
     expect(apiWriteCapability('/api/workforce/anything', 'POST')).toEqual({
       module: 'projects',
       action: 'edit',
@@ -607,6 +612,16 @@ describe('apiWriteCapability — central hooks write guard mapping', () => {
     expect(apiWriteCapability('/api/workforce/factory-intake', 'POST')).toEqual({
       module: 'projects',
       action: 'edit',
+    });
+  });
+  test('reassigning in My Work takes edit on any one source area, not on projects', () => {
+    expect(apiWriteCapability('/api/work/reassign', 'PATCH')).toEqual({
+      module: 'crm',
+      action: 'edit',
+      anyOf: [
+        { module: 'support', action: 'edit' },
+        { module: 'sales', action: 'edit' },
+      ],
     });
   });
   test('org-config surfaces require settings:manage', () => {
