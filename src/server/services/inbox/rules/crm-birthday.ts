@@ -26,6 +26,9 @@ function body(names: string[]): string {
   return names.join(', ');
 }
 
+/** The notice names clients, so only roles that may view client records receive it. */
+const RECIPIENTS = { scope: 'role', capability: 'crm:view' } as const;
+
 export const crmBirthdayRule: Rule = {
   key: 'crm.birthday',
   async evaluate(ctx: CoreCtx, now: Date): Promise<RuleResult> {
@@ -45,7 +48,7 @@ export const crmBirthdayRule: Rule = {
           ? []
           : [
               {
-                scope: 'org',
+                ...RECIPIENTS,
                 orgId: ctx.tenantId,
                 kind: 'crm.birthday',
                 severity: 'info',
@@ -57,6 +60,19 @@ export const crmBirthdayRule: Rule = {
                 dedupeKey,
               },
             ];
+
+      // Notices written before the recipients were narrowed went to the whole organization,
+      // and today's is never rewritten (insert-or-skip on the dedupe key): narrow them here.
+      await tx
+        .update(appNotifications)
+        .set(RECIPIENTS)
+        .where(
+          and(
+            eq(appNotifications.kind, 'crm.birthday'),
+            eq(appNotifications.orgId, ctx.tenantId),
+            eq(appNotifications.scope, 'org'),
+          ),
+        );
 
       // Resolve: yesterday's (or earlier) birthday row — the dedupe key
       // carries the date, so a previous day's row is never re-matched by
