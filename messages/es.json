@@ -5497,6 +5497,7 @@
   "users_errorRemove": "Error al eliminar el usuario",
   "users_errorRemoveRole": "Error al eliminar el rol (estado {status})",
   "users_errorUpdateRole": "Error al actualizar el rol (estado {status})",
+  "users_giveAnotherRoleFirst": "Asigna primero otro rol a esta persona y luego quita este.",
   "users_invite": "Invitar Usuario",
   "users_inviteCancel": "Cancelar",
   "users_inviteCancelBtn": "Cancelar",

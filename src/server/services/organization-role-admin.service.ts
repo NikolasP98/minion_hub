@@ -13,6 +13,8 @@ import { error } from '@sveltejs/kit';
 import type postgres from 'postgres';
 import { endMemberSessions } from '$server/auth/end-member-sessions';
 import { getPgClient } from '$server/db/pg-pool';
+import { MEMBER_ROLE_NEEDED } from '$lib/api/member-access';
+import * as m from '$lib/paraglide/messages';
 import {
   currentEffectiveAuthority,
   narrowAdmittedCapabilities,
@@ -25,10 +27,10 @@ import {
   MODULES,
   ACTIONS,
   buildCapabilities,
+  countsAsOwner,
   defaultFieldLevel,
   resolveMemberRoleKeys,
   invalidateRbac,
-  wouldRemoveLastOwner,
   type Capabilities,
   type CapabilityOverrideRow,
   type RoleCatalogEntry,
@@ -107,10 +109,20 @@ export async function readOrganizationAdminState(
     nav: normalizeNavConfig(nav?.value),
   };
 }
+function isOwner(state: OrganizationAdminState, member: AdminMember, assigned?: string[]): boolean {
+  return countsAsOwner(
+    assigned ??
+      state.assignments
+        .filter((row) => row.profile_id === member.profile_id)
+        .map((row) => row.role_key),
+    member.role,
+    state.policy.roleModel,
+  );
+}
 export function memberAuthority(
   state: OrganizationAdminState,
   profileId: string,
-): { caps: Capabilities; rank: number; platformAdmin: boolean } {
+): { caps: Capabilities; rank: number; owner: boolean; platformAdmin: boolean } {
   const member = state.members.find((m) => m.profile_id === profileId);
   if (!member) throw error(403, 'Organization membership required');
   const keys = resolveMemberRoleKeys(
@@ -122,6 +134,7 @@ export function memberAuthority(
   return {
     caps: buildCapabilities(keys, state.rules),
     rank: Math.max(0, ...state.roles.filter((r) => keys.includes(r.key)).map((r) => r.rank)),
+    owner: isOwner(state, member),
     platformAdmin: member.profile_role === 'admin',
   };
 }
@@ -540,13 +553,10 @@ export async function mutateOrganizationMemberRoles(
           : old.filter((key) => key !== role.key);
     const authority = system ? null : requireActor(state, orgId, grantedBy!);
     if (
-      state.policy.roleModel === 'legacy' &&
-      old.includes('owner') &&
-      !after.includes('owner') &&
-      wouldRemoveLastOwner(
-        state.assignments.filter((row) => row.role_key === 'owner').map((row) => row.profile_id),
-        profileId,
-        'owner',
+      isOwner(state, member) &&
+      !isOwner(state, member, after) &&
+      !state.members.some(
+        (other) => other !== member && !other.deletion_pending && isOwner(state, other),
       )
     )
       throw error(400, "Cannot remove the organization's last owner.");
@@ -613,6 +623,13 @@ export async function mutateOrganizationMemberRoles(
         { roles: beforeRoles, caps: beforeCaps },
         profileId,
       );
+    }
+    // Without a stored role the joining role counts, so the only role goes when that one is lower.
+    // Last, so a missing right is still a 403.
+    if (input.mode === 'remove' && after.length === 0 && state.policy.roleModel === 'legacy') {
+      const [joined] = resolveMemberRoleKeys([], member.role);
+      if ((state.roles.find((r) => r.key === joined)?.rank ?? Infinity) >= role.rank)
+        throw error(400, { code: MEMBER_ROLE_NEEDED, message: m.users_giveAnotherRoleFirst() });
     }
     if (input.mode === 'replace')
       await tx`delete from public.member_roles where org_id=${orgId}::uuid and profile_id=${profileId}::uuid`;
