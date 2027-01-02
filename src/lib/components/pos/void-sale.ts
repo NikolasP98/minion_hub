@@ -56,7 +56,9 @@ export interface TicketDetail {
     metadata: unknown;
   }[];
   emissions: { serie: string; correlativo: number; status: string; environment: string }[];
-  methods: { id: string; label: string; storedValue: boolean }[];
+  methods: { id: string; label: string }[];
+  /** The payments that used client credit, whatever their method means today. */
+  usedCreditIds: string[];
 }
 
 export function saleFacts(detail: TicketDetail): SaleFacts {
@@ -69,13 +71,12 @@ export function saleFacts(detail: TicketDetail): SaleFacts {
       (c) => meta(c)?.correctionOf === p.id && Number(c.amount) > 0,
     );
     const id = moved?.method ?? p.method;
-    const method = detail.methods.find((x) => x.id === id);
     return [
       {
         id: p.id,
-        method: method?.label ?? id,
+        method: detail.methods.find((x) => x.id === id)?.label ?? id,
         amount: Number(p.amount),
-        storedValue: method?.storedValue ?? id === 'credit',
+        storedValue: detail.usedCreditIds.includes(p.id),
       },
     ];
   });

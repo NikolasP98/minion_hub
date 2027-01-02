@@ -26,6 +26,18 @@ const patchBooking = vi.fn();
 const cancelBooking = vi.fn();
 const getBooking = vi.fn();
 const completeBookingByStatus = vi.fn();
+const completeBookingsByStatus = vi.fn();
+const getBookingDetail = vi.fn();
+const access = { stock: true };
+class FakeStockError extends Error {}
+class FakeVisitStatusRefusedError extends Error {
+  constructor(
+    readonly bookingId: string,
+    override readonly cause: unknown,
+  ) {
+    super('refused');
+  }
+}
 const listAccruals = vi.fn();
 const listConsumption = vi.fn();
 /** HC-011C: the property stage's two authorization checks, mocked per test. */
@@ -94,19 +106,25 @@ vi.mock('$server/services/scheduling-bookings.service', () => ({
   createBooking: vi.fn(),
   createBookingGroup: vi.fn(),
   MAX_GROUP_MEMBERS: 6,
-  getBookingDetail: vi.fn(),
+  getBookingDetail: (...args: unknown[]) => getBookingDetail(...args),
   SlotUnavailableError: class extends Error {},
 }));
-vi.mock('$server/services/rbac.service', () => ({ shouldMaskSensitive: vi.fn() }));
+vi.mock('$server/services/rbac.service', () => ({
+  shouldMaskSensitive: vi.fn(),
+  hasOrgCapability: async () => access.stock,
+}));
 vi.mock('$server/services/stock-accruals.service', () => ({
   listAccruals: (...args: unknown[]) => listAccruals(...args),
 }));
 vi.mock('$server/services/booking-completion.service', () => ({
   completeBookingByStatus: (...args: unknown[]) => completeBookingByStatus(...args),
+  completeBookingsByStatus: (...args: unknown[]) => completeBookingsByStatus(...args),
   ConsumptionConfirmationRequiredError: FakeConsumptionConfirmationRequiredError,
+  VisitStatusRefusedError: FakeVisitStatusRefusedError,
 }));
 vi.mock('$server/services/stock.service', () => ({
   listConsumption: (...args: unknown[]) => listConsumption(...args),
+  StockError: FakeStockError,
 }));
 vi.mock('$server/services/custom-properties.service', () => ({
   CustomPropertyError: FakeCustomPropertyError,
@@ -133,6 +151,7 @@ const write = { propertyId: PROP, value: 'opt-b', expectedVersion: 2 };
 
 beforeEach(() => {
   vi.clearAllMocks();
+  access.stock = true;
   listAccruals.mockResolvedValue([]);
   listConsumption.mockResolvedValue([]);
   requireCustomPropertyAccess.mockResolvedValue({ canManage: false, canEdit: true });
@@ -605,8 +624,8 @@ describe('groupBookingResponse {status}', () => {
 
   beforeEach(() => {
     patchBooking.mockImplementation((_c: unknown, id: string) => Promise.resolve(row(id)));
-    completeBookingByStatus.mockImplementation((_c: unknown, i: { bookingId: string }) =>
-      Promise.resolve({ booking: row(i.bookingId), stockWarning: null }),
+    completeBookingsByStatus.mockImplementation((_c: unknown, i: { bookingIds: string[] }) =>
+      Promise.resolve(i.bookingIds.map((id) => ({ booking: row(id), stockWarning: null }))),
     );
     cancelBooking.mockImplementation((_c: unknown, id: string) => Promise.resolve([id]));
     getBooking.mockImplementation((_c: unknown, id: string) => Promise.resolve(row(id)));
@@ -617,9 +636,9 @@ describe('groupBookingResponse {status}', () => {
 
     const res = await groupBookingResponse(ctx, locals, req({ status: 'completed' }), 'b1');
 
-    expect(completeBookingByStatus).toHaveBeenCalledTimes(1);
-    expect(completeBookingByStatus).toHaveBeenCalledWith(ctx, {
-      bookingId: 'b1',
+    expect(completeBookingsByStatus).toHaveBeenCalledTimes(1);
+    expect(completeBookingsByStatus).toHaveBeenCalledWith(ctx, {
+      bookingIds: ['b1'],
       patch: { status: 'completed', reason: null, actor: { id: 'p1', name: 'Ana' } },
       actor: { id: 'p1', name: 'Ana' },
     });
@@ -657,8 +676,9 @@ describe('groupBookingResponse {status}', () => {
 
     const res = await groupBookingResponse(ctx, locals, req({ status: 'completed' }), 'b1');
 
-    // Each member completes through the fenced command, with its OWN stock.
-    expect(completeBookingByStatus.mock.calls.map((c) => c[1].bookingId)).toEqual(['b1', 'b2']);
+    // One command for all of them: every service completes or none does.
+    expect(completeBookingsByStatus).toHaveBeenCalledOnce();
+    expect(completeBookingsByStatus.mock.calls[0]![1].bookingIds).toEqual(['b1', 'b2']);
     expect(await res.json()).toEqual({
       ok: true,
       groupId: 'g1',
@@ -696,13 +716,11 @@ describe('groupBookingResponse {status}', () => {
     expect(await res.json()).toMatchObject({ applied: ['b1', 'b2'], skipped: ['b3', 'b4'] });
   });
 
-  it('stops at the first failing member, 409s with its id, and reports what applied', async () => {
+  it('one failing member completes none: 409 with its id and nothing applied', async () => {
     visitMembers.mockResolvedValue({ groupId: 'g1', members: visit });
     const conflicts = [{ id: 'x', title: null, start: 's', end: 'e', resourceId: 'r' }];
-    completeBookingByStatus.mockImplementation((_c: unknown, i: { bookingId: string }) =>
-      i.bookingId === 'b2'
-        ? Promise.reject(new FakeBookingConflictError('clash', conflicts))
-        : Promise.resolve({ booking: row(i.bookingId), stockWarning: null }),
+    completeBookingsByStatus.mockRejectedValue(
+      new FakeVisitStatusRefusedError('b2', new FakeBookingConflictError('clash', conflicts)),
     );
 
     const res = await groupBookingResponse(ctx, locals, req({ status: 'completed' }), 'b1');
@@ -713,22 +731,36 @@ describe('groupBookingResponse {status}', () => {
       message: 'b2: clash',
       conflicts,
       groupId: 'g1',
-      applied: ['b1'],
+      applied: [],
       skipped: ['b3', 'b4'],
     });
   });
 
+  it('a stock refusal says why only to a stock reader', async () => {
+    visitMembers.mockResolvedValue({ groupId: 'g1', members: visit });
+    completeBookingsByStatus.mockRejectedValue(
+      new FakeVisitStatusRefusedError('b2', new FakeStockError('warehouse archived')),
+    );
+    const refusal = {
+      error: 'completion_blocked',
+      groupId: 'g1',
+      applied: [],
+      skipped: ['b3', 'b4'],
+    };
+    const send = () => groupBookingResponse(ctx, locals, req({ status: 'completed' }), 'b1');
+    expect(await (await send()).json()).toEqual({ ...refusal, message: 'b2: warehouse archived' });
+    access.stock = false;
+    const hidden = await send();
+    expect(hidden.status).toBe(409);
+    expect(await hidden.json()).toEqual(refusal);
+  });
+
   it('surfaces the first member stockWarning and collects the rest into warnings', async () => {
     visitMembers.mockResolvedValue({ groupId: 'g1', members: visit });
-    completeBookingByStatus
-      .mockResolvedValueOnce({
-        booking: row('b1'),
-        stockWarning: { code: 'short', message: 'bin empty' },
-      })
-      .mockResolvedValueOnce({
-        booking: row('b2'),
-        stockWarning: { code: 'short', message: 'other bin' },
-      });
+    completeBookingsByStatus.mockResolvedValue([
+      { booking: row('b1'), stockWarning: { code: 'short', message: 'bin empty' } },
+      { booking: row('b2'), stockWarning: { code: 'short', message: 'other bin' } },
+    ]);
 
     const res = await groupBookingResponse(ctx, locals, req({ status: 'completed' }), 'b1');
 
@@ -760,10 +792,10 @@ describe('groupBookingResponse {status}', () => {
     );
 
     expect(res.status).toBe(200);
-    expect(completeBookingByStatus).toHaveBeenCalledWith(
+    expect(completeBookingsByStatus).toHaveBeenCalledWith(
       ctx,
       expect.objectContaining({
-        bookingId: 'b1',
+        bookingIds: ['b1'],
         patch: expect.objectContaining({ status: 'completed', reason: null }),
       }),
     );
@@ -866,6 +898,6 @@ describe('completed requires consumption confirmation', () => {
       groupId: 'g1',
       applied: [],
     });
-    expect(completeBookingByStatus).not.toHaveBeenCalled();
+    expect(completeBookingsByStatus).not.toHaveBeenCalled();
   });
 });

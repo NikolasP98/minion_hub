@@ -43,7 +43,8 @@ export function validateTicketMoney(
     if (method.takesTendered && tendered !== null && moneyMinor(tendered) < moneyMinor(amount)) {
       throw new PosError('tendered below amount', 'invalid_tender');
     }
-    return { ...payment, amount, tendered };
+    // Kept on the payment row: settings can change what a method means after the sale.
+    return { ...payment, amount, tendered, paidWithCredit: method.drawsOnCredit };
   });
   const paid = payments.reduce((sum, payment) => sum + moneyMinor(payment.amount), 0n);
   if (paid !== moneyMinor(totals.total))
@@ -51,10 +52,7 @@ export function validateTicketMoney(
   const creditPaid = withMoneyError('invalid_amount', () =>
     minorToNumber(
       payments
-        .filter(
-          (payment) =>
-            settings.methods.find((method) => method.id === payment.method)?.drawsOnCredit === true,
-        )
+        .filter((payment) => payment.paidWithCredit)
         .reduce((sum, payment) => sum + moneyMinor(payment.amount), 0n),
     ),
   );

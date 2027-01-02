@@ -1449,6 +1449,26 @@ describe.skipIf(Boolean(childDatabase))('sale short of stock', () => {
     expect(await onHand(w)).toBe(2);
   });
 
+  it('rounds a crumb down for a forced sale too: what is flagged is what left', async () => {
+    const w = await till(1.99999999995);
+    const input = await cart(w, [{ qty: 3 }]);
+    expect((await submitTicket(w.ctx, input)).stockWarning?.items).toMatchObject([
+      { requested: 3, deducted: 1.9999 },
+    ]);
+    expect((await moved(w, input.ticketId)).map(([qty]) => qty)).toEqual([-1.9999]);
+    expect(await onHand(w)).toBeGreaterThanOrEqual(0);
+  });
+
+  it('refuses an ordinary sale a crumb above the shelf', async () => {
+    const w = await till(1.99999999995);
+    const left = await onHand(w);
+    expect(left).toBeLessThan(2);
+    await expect(submitTicket(w.ctx, await cart(w, [{ qty: 2 }], false))).rejects.toMatchObject({
+      code: 'insufficient_stock',
+    });
+    expect(await onHand(w)).toBe(left);
+  });
+
   it('shares one available amount between lines, recipes and components, with fractions', async () => {
     const w = await till(1.75);
     // 10 consumption units per stock unit; the fixture product uses 5 of them (0.5).

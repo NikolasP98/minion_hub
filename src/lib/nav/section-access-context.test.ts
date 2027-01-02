@@ -25,14 +25,15 @@ const config: NavConfig = {
   ],
 };
 describe('contextual section access targets', () => {
-  it('uses functional native visibility for authenticated Home and Overview shells', () => {
-    expect(inferMainPageAccessTarget('/home', EMPTY_NAV_CONFIG)).toBe('page:/home');
-    expect(inferMainPageAccessTarget('/overview', EMPTY_NAV_CONFIG)).toBe('page:/overview');
+  it('offers no access control for Home and the overview view right for Overview', () => {
+    expect(inferMainPageAccessTarget('/home', EMPTY_NAV_CONFIG)).toBeNull();
+    expect(pageAccessTarget('/home', EMPTY_NAV_CONFIG)).toBeNull();
+    expect(inferMainPageAccessTarget('/overview', EMPTY_NAV_CONFIG)).toBe('overview');
     expect(
       sectionAccessTargets('organization', EMPTY_NAV_CONFIG, ['/home', '/overview']).map(
         (choice) => choice.target,
       ),
-    ).toEqual(['page:/home', 'page:/overview']);
+    ).toEqual(['overview']);
   });
 
   it('uses stable custom section and alias keys instead of labels', () => {

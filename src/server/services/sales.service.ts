@@ -92,28 +92,55 @@ export async function createOrderFromBooking(ctx: CoreCtx, bookingId: string): P
   });
 }
 
+type OrderScope = { crmContactId?: string; ownerId?: string };
+
+function scopedOrders(tenantId: string, filters: OrderScope) {
+  return and(
+    eq(salesOrders.orgId, tenantId),
+    filters.crmContactId ? eq(salesOrders.crmContactId, filters.crmContactId) : undefined,
+    filters.ownerId ? eq(salesOrders.ownerId, filters.ownerId) : undefined,
+  );
+}
+
 export function listOrders(
   ctx: CoreCtx,
-  f: {
-    status?: OrderStatus | 'open';
-    crmContactId?: string;
-    limit?: number;
-    ownerId?: string;
-  } = {},
+  f: OrderScope & { status?: OrderStatus | 'open'; limit?: number } = {},
 ): Promise<SalesOrder[]> {
   return withOrgCore(ctx, (tx) => {
-    const conds = [eq(salesOrders.orgId, ctx.tenantId)];
-    if (f.status === 'open') conds.push(OPEN_ORDER);
-    else if (f.status) conds.push(eq(salesOrders.status, f.status));
-    if (f.crmContactId) conds.push(eq(salesOrders.crmContactId, f.crmContactId));
-    // Record-level (if-owner) scoping: only orders this rep owns.
-    if (f.ownerId) conds.push(eq(salesOrders.ownerId, f.ownerId));
+    const status = f.status === 'open' ? OPEN_ORDER : f.status && eq(salesOrders.status, f.status);
     return tx
       .select()
       .from(salesOrders)
-      .where(and(...conds))
+      .where(and(scopedOrders(ctx.tenantId, f), status))
       .orderBy(desc(salesOrders.createdAt))
       .limit(f.limit ?? 200);
+  });
+}
+
+/** The latest page and the totals for its full, authorized open set. */
+export function listOrdersWithOpenTotals(
+  ctx: CoreCtx,
+  filters: OrderScope = {},
+): Promise<{ orders: SalesOrder[]; stats: { open: number; committed: number } }> {
+  return withOrgCore(ctx, async (tx) => {
+    const scope = scopedOrders(ctx.tenantId, filters);
+    const orders = await tx
+      .select()
+      .from(salesOrders)
+      .where(scope)
+      .orderBy(desc(salesOrders.createdAt))
+      .limit(200);
+    const [totals] = await tx
+      .select({
+        open: sql<number>`count(*)::int`,
+        committed: sql<string>`coalesce(sum(${salesOrders.total}), 0)`,
+      })
+      .from(salesOrders)
+      .where(and(scope, OPEN_ORDER));
+    return {
+      orders,
+      stats: { open: totals?.open ?? 0, committed: Number(totals?.committed ?? 0) },
+    };
   });
 }
 
