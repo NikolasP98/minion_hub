@@ -1,3 +1,4 @@
+import { resolveDevGateway } from './gateway-lease.service';
 import { sql } from 'drizzle-orm';
 import type { CoreCtx } from '$server/auth/core-ctx';
 import type { CoreTx } from '$server/db/with-org-core';
@@ -61,22 +62,30 @@ export async function resolvePulseAuthorityTx(
     sql`select enabled from app_modules where org_id=${ctx.tenantId} and module_id='pulse' for share`,
   );
   if (module?.enabled === false) throw new PulseAuthorityError();
+  const isDev = config.channel === 'dev';
+  if (
+    isDev &&
+    (await resolveDevGateway(ctx.tenantId)).defaultTarget?.gatewayId !== config.gatewayId
+  ) {
+    throw new PulseAuthorityError();
+  }
   const [row] = await tx.execute<{
     agent_id: string;
     gateway_id: string;
     url: string;
     token_ciphertext: string;
     token_iv: string;
-    lease_expires_at: Date | string;
+    lease_expires_at: Date | string | null;
   }>(sql`
-    select p.agent_id,g.id::text as gateway_id,g.url,g.token_ciphertext,g.token_iv,l.expires_at as lease_expires_at
+    select p.agent_id,g.id::text as gateway_id,g.url,g.token_ciphertext,g.token_iv,
+      ${isDev ? sql`null` : sql`l.expires_at`} as lease_expires_at
     from personal_agents p join profiles profile on profile.id=p.profile_id and profile.personal_agent_id=p.agent_id
     join gateway g on g.id=p.gateway_id
     join user_gateway ug on ug.gateway_id=g.id and ug.profile_id=p.profile_id
-    join gateway_lease l on l.gateway_id=g.id and l.org_id=g.org_id and l.channel=g.channel
+    ${isDev ? sql`` : sql`join gateway_lease l on l.gateway_id=g.id and l.org_id=g.org_id and l.channel=g.channel`}
     where p.profile_id=${ctx.profileId}::uuid and p.provisioning_status='active'
       and g.id=${config.gatewayId}::uuid and g.org_id=${ctx.tenantId}::uuid and g.channel=${config.channel}
-      and l.expires_at>clock_timestamp() for share of p,profile,g,ug,l`);
+      ${isDev ? sql`for share of p,profile,g,ug` : sql`and l.expires_at>clock_timestamp() for share of p,profile,g,ug,l`}`);
   if (
     !row ||
     row.url !== config.endpoint ||
@@ -90,7 +99,7 @@ export async function resolvePulseAuthorityTx(
     throw new PulseAuthorityError('qualification_unavailable');
   }
   const validUntil = Math.min(
-    new Date(row.lease_expires_at).getTime(),
+    row.lease_expires_at ? new Date(row.lease_expires_at).getTime() : Number.POSITIVE_INFINITY,
     Date.parse(config.expiresAt),
   );
   if (!Number.isFinite(validUntil) || validUntil <= Date.now()) throw new PulseAuthorityError();

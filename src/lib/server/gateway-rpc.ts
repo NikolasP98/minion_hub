@@ -444,6 +444,13 @@ export type QualifiedGatewayConnection = {
 export async function resolveStrictGatewayCredentials(
   input: QualifiedGatewayInput,
 ): Promise<{ url: string; token: string }> {
+  const isDev = input.channel === 'dev';
+  if (isDev) {
+    const { resolveDevGateway } = await import('$server/services/gateway-lease.service');
+    if ((await resolveDevGateway(input.orgId)).defaultTarget?.gatewayId !== input.gatewayId) {
+      throw new Error('Assigned gateway credentials unavailable');
+    }
+  }
   const { sql } = await import('drizzle-orm');
   const { getCoreDb } = await import('$server/db/pg-client');
   const { decrypt } = await import('$server/auth/crypto');
@@ -455,9 +462,9 @@ export async function resolveStrictGatewayCredentials(
   }>(sql`
     select g.url,g.token_ciphertext,g.token_iv from gateway g
     join user_gateway ug on ug.gateway_id=g.id
-    join gateway_lease l on l.gateway_id=g.id and l.org_id=g.org_id and l.channel=g.channel
+    ${isDev ? sql`` : sql`join gateway_lease l on l.gateway_id=g.id and l.org_id=g.org_id and l.channel=g.channel`}
     where g.id=${input.gatewayId}::uuid and g.org_id=${input.orgId}::uuid and ug.profile_id=${input.profileId}::uuid
-      and g.channel=${input.channel} and l.expires_at>now()`);
+      and g.channel=${input.channel} ${isDev ? sql`` : sql`and l.expires_at>now()`}`);
   if (
     !row ||
     row.url !== input.endpoint ||
