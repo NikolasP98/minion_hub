@@ -1,4 +1,4 @@
-import { HOME_PATH } from '$lib/access/denied-page';
+import { ALWAYS_OPEN_PATHS } from '$lib/access/denied-page';
 import { canonicalPath, localizePath } from '$lib/canonical-path';
 import { customPagesEnabled, isCustomPagePath } from '$lib/custom-pages/availability';
 import { availableLanguageTags } from '$lib/paraglide/runtime';
@@ -133,7 +133,7 @@ export function simulationRouteAllowed(value: string, ctx: SimulationNavigationC
     SCREEN_DESIGN_MANIFEST.find((row) => patternMatches(row.pattern, path));
   if (!screen || /^(?:\/api|\/login|\/auth|\/onboarding|\/join|\/invite|\/book)(?:\/|$)/.test(path))
     return false;
-  if (path !== HOME_PATH && ctx.nav.builtin[screen.pattern]?.hidden) return false;
+  if (!ALWAYS_OPEN_PATHS.has(path) && ctx.nav.builtin[screen.pattern]?.hidden) return false;
   if (
     ctx.platformRole !== 'admin' &&
     needsOverviewView(path) &&

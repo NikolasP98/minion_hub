@@ -146,6 +146,17 @@ describe('Overview is offered exactly to the roles its page lets in', () => {
     expect(caps.explicitView('page:/overview')).toBeUndefined();
   });
 
+  it('Notifications stays open to every member whatever page rule is stored for it', async () => {
+    await signIn([row('page:/notifications', false), row('page:/overview', false)]);
+    const data = h.page.data as { permissions: { pageRules?: Record<string, boolean> } };
+    // The stored rule for another page still counts; the one for Notifications has no effect.
+    expect(data.permissions.pageRules).toEqual({ '/overview': false });
+    expect(canViewPath('/notifications')).toBe(true);
+    const caps = h.caps as ReturnType<typeof buildCapabilities>;
+    expect(caps.explicitView('page:/notifications')).toBeUndefined();
+    expect(caps.explicitView('page:/overview')).toBe(false);
+  });
+
   it('a custom menu entry that points at Overview follows the same rule', async () => {
     const nav: NavConfig = {
       ...EMPTY_NAV_CONFIG,
@@ -166,9 +177,8 @@ describe('Overview is offered exactly to the roles its page lets in', () => {
 });
 
 describe('page checks and route rules cannot drift apart', () => {
-  // Another change owns the notification pages; drop these when their rules and loads agree.
   // The daily feed needs two modules (scheduling + pos), which one route rule cannot say.
-  const ELSEWHERE = new Set(['/notifications', '/notifications/daily']);
+  const ELSEWHERE = new Set(['/notifications/daily']);
   const loads = import.meta.glob('/src/routes/**/+page.server.ts', {
     query: '?raw',
     import: 'default',

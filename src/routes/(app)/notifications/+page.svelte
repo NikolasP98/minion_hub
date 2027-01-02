@@ -53,13 +53,39 @@
   let pulseBusyId = $state<string | null>(null);
 
   // svelte-ignore state_referenced_locally -- seeding editable list state once
-  // from the load prop (mutated locally after read/dismiss); re-seeded by
-  // refetchInbox(), never by $derived (that would wipe local mutations).
+  // from the load prop (mutated locally after read/dismiss). Fresh server
+  // snapshots replace it below; $derived would wipe local mutations.
   let inboxItems = $state<InboxItem[]>(data.inboxItems as InboxItem[]);
   let kindFilter = $state<string | null>(null);
   let unreadOnly = $state(false);
   let showResolved = $state(false);
   let inboxBusyId = $state<string | null>(null);
+  let feedGeneration = 0;
+  let feedSnapshot = untrack(() => ({ owner: feedOwner(), items: data.inboxItems }));
+
+  function feedOwner() {
+    return `${data.user?.supabaseId ?? data.user?.id ?? ''}:${data.activeOrgId ?? ''}`;
+  }
+
+  $effect.pre(() => {
+    const owner = feedOwner();
+    const items = data.inboxItems;
+    if (owner === feedSnapshot.owner && items === feedSnapshot.items) return;
+    const ownerChanged = owner !== feedSnapshot.owner;
+    feedSnapshot = { owner, items };
+    feedGeneration++;
+    inboxItems = items as InboxItem[];
+    inboxBusyId = null;
+    if (ownerChanged) {
+      kindFilter = null;
+      unreadOnly = false;
+      showResolved = false;
+    } else {
+      untrack(() => {
+        if (showResolved) void refetchInbox();
+      });
+    }
+  });
 
   const kinds = $derived(Array.from(new Set(inboxItems.map((i) => i.kind))));
   const unread = $derived(inboxItems.filter((i) => !i.readAt).length);
@@ -70,24 +96,29 @@
   const requestCount = $derived(data.requests.length + data.pulseProposals.length);
 
   async function refetchInbox() {
+    const generation = feedGeneration;
     const params = new URLSearchParams();
     if (showResolved) params.set('includeResolved', '1');
     const res = await fetch(`/api/inbox?${params.toString()}`);
     if (res.ok) {
       const body = await res.json();
-      inboxItems = body.items ?? [];
+      if (generation === feedGeneration) inboxItems = body.items ?? [];
     }
   }
 
   async function markInboxRead(item: InboxItem) {
     if (item.readAt) return;
+    const owner = feedOwner();
+    const generation = feedGeneration;
     inboxBusyId = item.id;
     try {
       const res = await fetch(`/api/inbox/${item.id}/read`, { method: 'POST' });
+      if (!res.ok || owner !== feedOwner()) return;
       // The server also marks every other unread row sharing this item's href
       // (e.g. five release notes that all link to /changelog) — sync those
       // locally from the returned ids instead of refetching the whole list.
-      const body: { ids?: string[] } = res.ok ? await res.json() : {};
+      const body: { ids?: string[] } = await res.json();
+      if (owner !== feedOwner()) return;
       const now = new Date().toISOString();
       for (const id of body.ids ?? [item.id]) {
         const other = inboxItems.find((i) => i.id === id);
@@ -95,25 +126,30 @@
       }
       refreshNotifications();
     } finally {
-      inboxBusyId = null;
+      if (generation === feedGeneration) inboxBusyId = null;
     }
   }
 
   async function dismissInbox(item: InboxItem) {
+    const owner = feedOwner();
+    const generation = feedGeneration;
     inboxBusyId = item.id;
     try {
-      await fetch(`/api/inbox/${item.id}/dismiss`, { method: 'POST' });
+      const res = await fetch(`/api/inbox/${item.id}/dismiss`, { method: 'POST' });
+      if (!res.ok || owner !== feedOwner()) return;
       inboxItems = inboxItems.filter((i) => i.id !== item.id);
       refreshNotifications();
     } finally {
-      inboxBusyId = null;
+      if (generation === feedGeneration) inboxBusyId = null;
     }
   }
 
   async function markAllInboxRead() {
-    await fetch('/api/inbox/read-all', { method: 'POST' });
+    const owner = feedOwner();
+    const res = await fetch('/api/inbox/read-all', { method: 'POST' });
+    if (!res.ok || owner !== feedOwner()) return;
     await refetchInbox();
-    refreshNotifications();
+    if (owner === feedOwner()) refreshNotifications();
   }
 
   function toggleShowResolved(next: boolean) {
@@ -190,10 +226,12 @@
   >
     {#snippet leading()}<Bell size={iconSizes.md} class="shrink-0 text-link" />{/snippet}
     {#snippet actions()}
-      <Button variant="ghost" size="sm" href="/notifications/daily">
-        <Sun size={iconSizes.sm} />
-        {m.inbox_daily_title()}
-      </Button>
+      {#if data.canOpenDaily}
+        <Button variant="ghost" size="sm" href="/notifications/daily">
+          <Sun size={iconSizes.sm} />
+          {m.inbox_daily_title()}
+        </Button>
+      {/if}
       <Button variant="ghost" size="sm" href="/changelog">
         <Megaphone size={iconSizes.sm} />
         {m.changelog_title()}

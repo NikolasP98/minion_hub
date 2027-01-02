@@ -4,7 +4,7 @@ import {
   narrowAdmittedCapabilities,
   currentRequestCapabilities,
 } from '$server/auth/effective-authority';
-import { HOME_PATH } from '$lib/access/denied-page';
+import { ALWAYS_OPEN_PATHS } from '$lib/access/denied-page';
 import { refuseView } from '$server/auth/refuse-view';
 import { z } from 'zod';
 import { cached, keys, invalidateTags, tags } from '@minion-stack/cache';
@@ -282,8 +282,9 @@ export function buildCapabilities(
     ownerScoped,
     fieldLevel,
     explicitView: (key) =>
-      // Stored rules for Home have no effect: it is everyone's fallback page.
-      key !== `page:${HOME_PATH}` && roles.some((rk) => ovr.has(`${rk}:${key}`))
+      // Stored rules for an always-open page (Home, Notifications) have no effect.
+      !(key.startsWith('page:') && ALWAYS_OPEN_PATHS.has(key.slice(5))) &&
+      roles.some((rk) => ovr.has(`${rk}:${key}`))
         ? roles.some((rk) => ovr.get(`${rk}:${key}`)?.view === true)
         : undefined,
   };

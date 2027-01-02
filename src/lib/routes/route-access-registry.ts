@@ -128,7 +128,8 @@ export const ROUTE_ACCESS_POLICY_OVERRIDES: Readonly<Record<string, RouteAccessP
   // Holds salaries: `finance:view` (default staff) is not enough (spec 214).
   '/finances/result': 'org-capability:finance:manage',
   '/killswitches': 'capability:killswitches.view',
-  '/notifications': 'role:admin',
+  // Personal feed for every signed-in member; the review sections keep their own server checks.
+  '/notifications': 'authenticated',
   '/orgs': 'capability:orgs.all',
   '/orgs/plans': 'capability:orgs.all',
   // Sandbox POC: user-authored element code, admin only (spec 010 decision D6).

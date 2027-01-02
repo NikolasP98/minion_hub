@@ -25,6 +25,13 @@ const config: NavConfig = {
   ],
 };
 describe('contextual section access targets', () => {
+  it('offers no access control for Notifications: the page opens for every member', () => {
+    expect(pageAccessTarget('/notifications', EMPTY_NAV_CONFIG)).toBeNull();
+    expect(inferMainPageAccessTarget('/notifications', EMPTY_NAV_CONFIG)).toBeNull();
+    // Its sub-page and other pages keep their own access control.
+    expect(pageAccessTarget('/overview', EMPTY_NAV_CONFIG)).toBe('page:/overview');
+  });
+
   it('offers no access control for Home and the overview view right for Overview', () => {
     expect(inferMainPageAccessTarget('/home', EMPTY_NAV_CONFIG)).toBeNull();
     expect(pageAccessTarget('/home', EMPTY_NAV_CONFIG)).toBeNull();

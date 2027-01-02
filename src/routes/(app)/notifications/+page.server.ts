@@ -4,7 +4,7 @@ import { error } from '@sveltejs/kit';
 import { listPendingRequests } from '$server/services/join/requests.service';
 import type { JoinRequestRow } from '$server/services/join/requests.service';
 import { isModuleVisibleForKind } from '$lib/org-kind';
-import { datasetCtx, isDenied, requireDataset } from '$server/auth/dataset-ctx';
+import { datasetCtx, isDenied, shellCtx } from '$server/auth/dataset-ctx';
 import { listPending } from '$server/services/pulse.service';
 import type { PulseProposalView } from '$server/services/pulse.service';
 import { hasOrgCapability } from '$server/services/rbac.service';
@@ -28,7 +28,11 @@ export const load: PageServerLoad = async ({ locals, parent, depends }) => {
   // Pulse is hidden for business orgs (see ORG_KIND_POLICY) — same rule the
   // /pulse page itself 404s on. Business orgs just get no pulse section here.
   const { activeOrgKind } = await parent();
-  const ctx = await requireDataset(locals, 'overview');
+  // The personal feed belongs to no dataset: a role with Overview off still
+  // opens it (owner decision, spec notifications-member-feed-e8822 D4).
+  // listFeed applies the org, role and reader filters itself.
+  const ctx = await shellCtx(locals);
+  if (!ctx) throw error(401, 'Authentication required');
   // Pulse proposals are PULSE data: own handle; denied => none (spec 039).
   const pulse = await datasetCtx(locals, 'pulse');
   // Pulse review is an admin surface like the join-request review above —
@@ -44,7 +48,12 @@ export const load: PageServerLoad = async ({ locals, parent, depends }) => {
 
   const { items: inboxItems } = await listFeed(ctx, { includeResolved: false, limit: 50 });
 
-  return { requests, pulseProposals, inboxItems };
+  // Same rights as the daily page's own load, so the button is not offered to a role it refuses.
+  const canOpenDaily =
+    (await hasOrgCapability(locals, 'scheduling', 'view')) &&
+    (await hasOrgCapability(locals, 'pos', 'view'));
+
+  return { requests, pulseProposals, inboxItems, canOpenDaily };
 };
 
 function mapRequest(r: JoinRequestRow) {

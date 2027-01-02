@@ -78,7 +78,9 @@ export async function requireDataset(
 
 /**
  * Org shell reads that belong to no dataset (the org's table config, the user's own personal
- * agent): every page depends on them, so no module's view may hide them. Not for business data.
+ * agent): every page depends on them, so no module's view may hide them. Also the reader's own
+ * notification feed, whose service filters by organization, role and reader itself. Not for
+ * any other business data.
  */
 export function shellCtx(locals: App.Locals): Promise<CoreCtx | null> {
   return getCoreCtx(locals);
