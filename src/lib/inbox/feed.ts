@@ -52,6 +52,7 @@ const KIND_LABELS: Record<string, () => string> = {
   'crm.dni_pending': () => m.inboxKind_crm_dni_pending(),
   'crm.birthday': () => m.inboxKind_crm_birthday(),
   'crm.door_submission': () => m.inboxKind_crm_door_submission(),
+  'crm.site_contact_form': () => m.doors_kind_form(),
   'daily.feed': () => m.inbox_daily_title(),
   'app.update': () => m.changelog_title(),
 };

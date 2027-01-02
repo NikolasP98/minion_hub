@@ -1,5 +1,5 @@
 import { and, eq, sql, inArray } from 'drizzle-orm';
-import { withOrgCore } from '$server/db/with-org-core';
+import { withOrgCore, type CoreTx } from '$server/db/with-org-core';
 import type { CoreCtx } from '$server/auth/core-ctx';
 import { finProducts, finInvoiceItems, finProductCategories } from '$server/db/pg-finance-schema';
 import { bustFinanceCache } from './finance.service';
@@ -98,44 +98,46 @@ export async function categoryColorsForProducts(
   return out;
 }
 
-export async function upsertProduct(
-  ctx: CoreCtx,
-  p: {
-    code: string;
-    name: string;
-    category: string | null;
-    unitPrice: number | null;
-    active: boolean;
-    /** Omitted = leave the stored kind alone (the invoice sync never knows it). */
-    kind?: 'service' | 'product';
-  },
-) {
-  await withOrgCore(ctx, (tx) =>
-    tx
-      .insert(finProducts)
-      .values({
-        orgId: ctx.tenantId,
-        code: p.code,
+export interface ProductWrite {
+  code: string;
+  name: string;
+  category: string | null;
+  unitPrice: number | null;
+  active: boolean;
+  /** Omitted = leave the stored kind alone (the invoice sync never knows it). */
+  kind?: 'service' | 'product';
+}
+
+export async function upsertProduct(ctx: CoreCtx, p: ProductWrite) {
+  await withOrgCore(ctx, (tx) => upsertProductInTx(tx, ctx, p));
+  await bustFinanceCache(ctx);
+}
+
+/** `upsertProduct` inside the caller's transaction; bust the finance cache after it commits. */
+export async function upsertProductInTx(tx: CoreTx, ctx: CoreCtx, p: ProductWrite) {
+  await tx
+    .insert(finProducts)
+    .values({
+      orgId: ctx.tenantId,
+      code: p.code,
+      name: p.name,
+      category: p.category,
+      unitPrice: p.unitPrice == null ? null : String(p.unitPrice),
+      active: p.active,
+      ...(p.kind ? { kind: p.kind } : {}),
+      updatedAt: new Date(),
+    })
+    .onConflictDoUpdate({
+      target: [finProducts.orgId, finProducts.code],
+      set: {
         name: p.name,
         category: p.category,
         unitPrice: p.unitPrice == null ? null : String(p.unitPrice),
         active: p.active,
         ...(p.kind ? { kind: p.kind } : {}),
         updatedAt: new Date(),
-      })
-      .onConflictDoUpdate({
-        target: [finProducts.orgId, finProducts.code],
-        set: {
-          name: p.name,
-          category: p.category,
-          unitPrice: p.unitPrice == null ? null : String(p.unitPrice),
-          active: p.active,
-          ...(p.kind ? { kind: p.kind } : {}),
-          updatedAt: new Date(),
-        },
-      }),
-  );
-  await bustFinanceCache(ctx);
+      },
+    });
 }
 
 export async function catalogCoverage(ctx: CoreCtx) {

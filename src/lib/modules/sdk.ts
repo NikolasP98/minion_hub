@@ -11,14 +11,15 @@ import type { OrgKind } from '$lib/org-kind';
 import type { TableDef } from '$lib/tables/registry';
 import type { ModuleAvailability } from './availability';
 
-export type ModuleSlotId = 'crm.contact.grid';
-export type ModuleContributionId = 'offers';
+export type ModuleSlotId = 'crm.contact.grid' | 'finances.settings';
+export type ModuleContributionId = 'offers' | 'susii';
 
 export interface ModuleDefinition {
   relationships?: import('./relationships').ModuleRelationships;
   id: string;
   appPrefixes: readonly string[];
   toggleId?: string;
+  defaultOff?: boolean;
   kinds?: readonly OrgKind[];
   requires?: readonly string[];
   slots?: readonly ModuleSlotId[];
@@ -47,11 +48,12 @@ export function manifestFrom<const M extends readonly ModuleFacts[]>(
   mods: M,
 ): { [K in M[number]['id']]: ModuleAvailability } {
   return Object.fromEntries(
-    mods.map(({ id, appPrefixes, toggleId, kinds, requires }) => [
+    mods.map(({ id, appPrefixes, toggleId, defaultOff, kinds, requires }) => [
       id,
       {
         appPrefixes,
         ...(toggleId !== undefined && { toggleId }),
+        ...(defaultOff !== undefined && { defaultOff }),
         ...(kinds !== undefined && { kinds }),
         ...(requires !== undefined && { requires }),
       } satisfies ModuleAvailability,

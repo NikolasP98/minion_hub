@@ -58,7 +58,10 @@ function buildTx(
       : [],
   );
   const select = vi.fn(() => ({
-    from: () => ({ where: () => Promise.resolve(opts.existingInvoices ?? []) }),
+    from: () => ({
+      where: () => Promise.resolve(opts.existingInvoices ?? []),
+      leftJoin: () => ({ where: () => Promise.resolve([]) }),
+    }),
   }));
   const update = vi.fn(() => ({
     set: () => ({

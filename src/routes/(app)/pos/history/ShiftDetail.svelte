@@ -21,12 +21,14 @@
     shift,
     tickets,
     methodTotals,
+    neverArrivedAfterClose = {},
     search = '',
     readOnlyReview = false,
   }: {
     shift: Shift;
     tickets: Ticket[];
     methodTotals: Record<string, number>;
+    neverArrivedAfterClose?: Record<string, number>;
     search?: string;
     readOnlyReview?: boolean;
   } = $props();
@@ -91,6 +93,7 @@
       <Badge variant="neutral" size="sm">
         <span class="capitalize">{p.method}</span>
         {#if t.payments.length > 1}<span class="tabular-nums">{formatMoney(p.amount)}</span>{/if}
+        {#if p.neverArrived}({m.pos_never_arrived_badge()}){/if}
       </Badge>
     {:else}
       <span class="dim">—</span>
@@ -99,29 +102,34 @@
 {/snippet}
 
 <div class="shift-detail">
-  <PaymentSummaryTable {total} {methodTotals} {expected} {counted} />
-  <DataTable
-    ariaLabel={m.pos_history_tab_tickets()}
-    class="shift-table"
-    columns={ticketColumns}
-    data={tickets}
-    getRowId={(t) => t.id}
-    {search}
-    searchFields={(t) => `${t.humanId ?? ''} ${t.customerName ?? ''} ${t.cashier ?? ''}`}
-    storageKey="pos-history-tickets"
-    chrome={false}
-    canEdit={false}
-    idColumn={{ value: (t) => t.humanId ?? t.id.slice(0, 8) }}
-    titleColumn={{
-      key: 'customer',
-      href: (t) => `/pos/tickets/${t.id}` + (readOnlyReview ? '?review=service-correction' : ''),
-    }}
-    emptyMessage={m.pos_history_empty_tickets()}
-    cells={{ date: dateCell, status: statusCell, methods: methodsCell, total: totalCell }}
-    footer
-    initialAggregates={{ date: ['count'], total: ['sum'] }}
-    initialSort={{ key: 'date', dir: 'desc' }}
-  />
+  <PaymentSummaryTable {total} {methodTotals} {expected} {counted} {neverArrivedAfterClose} />
+  {#if tickets.length === 0 && Object.keys(methodTotals).length > 0}
+    <!-- Refunds and corrections of another shift's sales, or sales older than the page loads. -->
+    <p class="t-caption no-sales">{m.pos_history_no_listed_sales()}</p>
+  {:else}
+    <DataTable
+      ariaLabel={m.pos_history_tab_tickets()}
+      class="shift-table"
+      columns={ticketColumns}
+      data={tickets}
+      getRowId={(t) => t.id}
+      {search}
+      searchFields={(t) => `${t.humanId ?? ''} ${t.customerName ?? ''} ${t.cashier ?? ''}`}
+      storageKey="pos-history-tickets"
+      chrome={false}
+      canEdit={false}
+      idColumn={{ value: (t) => t.humanId ?? t.id.slice(0, 8) }}
+      titleColumn={{
+        key: 'customer',
+        href: (t) => `/pos/tickets/${t.id}` + (readOnlyReview ? '?review=service-correction' : ''),
+      }}
+      emptyMessage={m.pos_history_empty_tickets()}
+      cells={{ date: dateCell, status: statusCell, methods: methodsCell, total: totalCell }}
+      footer
+      initialAggregates={{ date: ['count'], total: ['sum'] }}
+      initialSort={{ key: 'date', dir: 'desc' }}
+    />
+  {/if}
 </div>
 
 <style>
@@ -132,6 +140,12 @@
   }
   .dim {
     color: var(--color-text-tertiary);
+  }
+  /* The row can be wider than a phone; the text must stay in view. */
+  .no-sales {
+    max-width: 20rem;
+    padding: 0 var(--space-3) var(--space-2);
+    color: var(--color-text-secondary);
   }
   .diffs {
     display: flex;

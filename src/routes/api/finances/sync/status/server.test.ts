@@ -6,6 +6,10 @@ vi.mock('$server/services/finance-sync-jobs.service', () => ({
   getActiveJob: mocks.active,
   getLatestJob: mocks.latest,
 }));
+vi.mock('$server/services/finance-availability', () => ({
+  requireFinanceProvider: async () => {},
+}));
+vi.mock('$server/services/rbac.service', () => ({ requireOrgCapability: async () => {} }));
 import { GET } from './+server';
 const id = 'f7871b9d-8462-4942-8419-b575cb592e9c';
 const event = (query = '') =>

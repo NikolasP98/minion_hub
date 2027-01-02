@@ -21,6 +21,14 @@ describe('physical count contracts', () => {
     expect(
       admitRelationships(countNotificationRelationships, [stockCountRelationships]).available,
     ).toBe(true);
+    // Stock's direct use of the notice projection is declared and provided too.
+    expect(admitRelationships(stockCountRelationships, []).missing).toEqual([
+      'notifications.count_notice.project',
+      'notifications.count_notice.resolve',
+    ]);
+    expect(
+      admitRelationships(stockCountRelationships, [countNotificationRelationships]).available,
+    ).toBe(true);
     expect(
       admitRelationships(countNotificationRelationships, [
         { publishes: [{ id: 'stock.physical_count.due', version: 2 }] },

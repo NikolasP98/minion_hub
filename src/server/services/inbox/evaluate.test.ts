@@ -5,12 +5,16 @@ const mocks = vi.hoisted(() => ({
   insertNotifications: vi.fn(),
   resolveByKeys: vi.fn(),
   rule: vi.fn(),
+  countOrgs: vi.fn(),
 }));
 
 vi.mock('$server/db/pg-client', () => ({ getCoreDb: mocks.getCoreDb }));
 vi.mock('$server/services/inbox/inbox.service', () => ({
   insertNotifications: mocks.insertNotifications,
   resolveByKeys: mocks.resolveByKeys,
+}));
+vi.mock('$server/modules/stock-counts.capabilities', () => ({
+  stockCountScheduledOrgsV1: { execute: mocks.countOrgs },
 }));
 vi.mock('$server/services/inbox/rules', () => ({
   INBOX_RULES: [{ key: 'test.rule', evaluate: mocks.rule }],
@@ -29,9 +33,18 @@ beforeEach(() => {
   vi.clearAllMocks();
   mocks.insertNotifications.mockImplementation(async (_ctx, drafts: unknown[]) => drafts.length);
   mocks.resolveByKeys.mockResolvedValue(0);
+  mocks.countOrgs.mockResolvedValue([]);
 });
 
 describe('evaluateInboxRules — per-org isolation', () => {
+  it('visits organizations Stock names for counts, and still runs the others when Stock fails', async () => {
+    mocks.getCoreDb.mockReturnValue(dbWithOrgRows([ORG_A]));
+    mocks.rule.mockResolvedValue({ upserts: [], resolve: [] });
+    mocks.countOrgs.mockResolvedValue([ORG_A, ORG_B]);
+    expect((await evaluateInboxRules(new Date())).map((r) => r.orgId)).toEqual([ORG_A, ORG_B]);
+    mocks.countOrgs.mockRejectedValue(new Error('relation "stk_count_schedules" does not exist'));
+    expect((await evaluateInboxRules(new Date())).map((r) => r.orgId)).toEqual([ORG_A]);
+  });
   it('reports atomic source and notice writes without replaying them in a later transaction', async () => {
     mocks.getCoreDb.mockReturnValue(dbWithOrgRows([ORG_A]));
     mocks.rule.mockResolvedValue({

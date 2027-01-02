@@ -10,7 +10,12 @@ import { readNavConfig } from './nav-config.service';
 import { getCoreDb } from '$server/db/pg-client';
 import { SCREEN_DESIGN_MANIFEST } from '$lib/routes/route-design-manifest';
 import { decideRouteAccess } from '$lib/routes/route-access-policies';
-import { EMPTY_NAV_CONFIG, navPageKeys, sectionViewKey } from '$lib/nav/custom-sections';
+import {
+  EMPTY_NAV_CONFIG,
+  navPageKeys,
+  needsOverviewView,
+  sectionViewKey,
+} from '$lib/nav/custom-sections';
 import type { LoadCtx } from './types';
 
 export interface PermissionsLoadResult {
@@ -80,6 +85,7 @@ export function capsToLegacyPermissions(caps: Capabilities): string[] {
   add('flows:view', caps.can('flows', 'view'));
   for (const action of FLOW_WRITE_ACTIONS) add(`flows:${action}`, caps.can('flows', action));
   add('marketplace:view', caps.can('marketplace', 'view'));
+  add('overview:view', caps.can('overview', 'view'));
   add('crm:view', caps.can('crm', 'view'));
   add('finance:view', caps.can('finance', 'view'));
   add('sales:view', caps.can('sales', 'view'));
@@ -176,7 +182,9 @@ export async function loadPermissionsForUser(
   for (const screen of SCREEN_DESIGN_MANIFEST) {
     if (screen.pattern.includes('[')) continue;
     const rule = caps.explicitView(`page:${screen.pattern}`);
-    if (rule !== undefined) pageRules[screen.pattern] = rule;
+    if (rule !== undefined)
+      pageRules[screen.pattern] =
+        rule && (!needsOverviewView(screen.pattern) || have.has('overview:view'));
   }
   return {
     permissions: out,

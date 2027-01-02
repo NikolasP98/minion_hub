@@ -33,8 +33,10 @@ import {
   reconcilePhysicalCounts,
   confirmPhysicalCount,
   getCountOccurrence,
+  listCountOccurrences,
+  listCountSchedules,
 } from './stock-physical-counts';
-import { listFeed, unreadCount } from './inbox/inbox.service';
+import { dismiss, listFeed, markRead, readAll, unreadCount } from './inbox/inbox.service';
 import { serializeRawDates } from '$server/db/pg-client';
 const migration = (name: string) =>
   readFileSync(new URL(`../../../supabase/migrations/${name}`, import.meta.url), 'utf8');
@@ -75,6 +77,22 @@ async function observe(id: string, quantity = '9') {
     },
     new Date(at.getTime() + 2000),
   );
+}
+/** Runs `work` while another transaction holds the two locks every Stock write takes. */
+async function whileStockLocksHeld<T>(what: string, work: () => Promise<T>): Promise<T> {
+  return owner.begin(async (held) => {
+    await held`select pg_advisory_xact_lock(hashtextextended('minion:stock-write:v1:' || ${org}::text, 0)),
+      pg_advisory_xact_lock(hashtextextended(${org}::text, 112))`;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const waited = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error(`${what} waited for a lock`)), 2500);
+    });
+    try {
+      return await Promise.race([work(), waited]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }) as Promise<T>;
 }
 beforeAll(async () => {
   fixture = await openDisposablePostgres();
@@ -307,6 +325,87 @@ describe('periodic physical counts against native PostgreSQL', () => {
     expect(await unreadCount(ctx())).toBe(0);
     expect(await unreadCount(ctx(org, second))).toBe(0);
   });
+  it('feed reads return while another transaction holds the Stock write and authority locks', async () => {
+    await createCountSchedule(ctx(), plan());
+    await reconcilePhysicalCounts(ctx(), at);
+    const [badge, feed] = await whileStockLocksHeld('feed read', () =>
+      Promise.all([unreadCount(ctx()), listFeed(ctx())]),
+    );
+    expect(feed.items.some((i) => i.kind === 'stock.physical_count.due')).toBe(true);
+    // The badge and the list agree for a reader with Stock access.
+    expect(feed.items.filter((i) => !i.readAt)).toHaveLength(badge);
+  });
+  it('count page reads and a tick with nothing due return while another transaction holds the Stock write and authority locks', async () => {
+    const p = await createCountSchedule(ctx(), plan());
+    await reconcilePhysicalCounts(ctx(), at);
+    const [o] = await owner`select id from stk_count_occurrences where schedule_id=${p.id}`;
+    await observe(o.id); // the next count is due a week on, so nothing is due at `at`
+    const [detail, schedules, occurrences, opened] = await whileStockLocksHeld('count read', () =>
+      Promise.all([
+        getCountOccurrence(ctx(), o.id),
+        listCountSchedules(ctx()),
+        listCountOccurrences(ctx()),
+        reconcilePhysicalCounts(ctx(), at),
+      ]),
+    );
+    expect(detail.id).toBe(o.id);
+    expect(schedules.map((row) => row.id)).toEqual([p.id]);
+    expect(occurrences.map((row) => row.id)).toEqual([o.id]);
+    expect(opened).toBe(0);
+    // Reads keep the access check: no membership is refused, Stock Off is not found.
+    await expect(listCountSchedules(ctx(org, randomUUID()))).rejects.toMatchObject({ status: 403 });
+    await owner`insert into app_modules values(${org},'stock',false)`;
+    await expect(getCountOccurrence(ctx(), o.id)).rejects.toMatchObject({ status: 404 });
+  });
+  it('a tick takes no Stock gate while a count is merely open', async () => {
+    const p = await createCountSchedule(ctx(), plan());
+    expect(await reconcilePhysicalCounts(ctx(), at)).toBe(1);
+    const later = new Date(at.getTime() + 86400000);
+    expect(await whileStockLocksHeld('tick', () => reconcilePhysicalCounts(ctx(), later))).toBe(0);
+    // The open count and its notice are untouched, and a confirmation still closes the notice.
+    const [o] = await owner`select id from stk_count_occurrences where schedule_id=${p.id}`;
+    expect(await owner`select id from app_notifications where subject_id=${o.id}`).toHaveLength(1);
+    await observe(o.id);
+    expect(await reconcilePhysicalCounts(ctx(), later)).toBe(0);
+    expect(
+      (await owner`select resolved_at from app_notifications where subject_id=${o.id}`)[0]
+        .resolved_at,
+    ).not.toBeNull();
+  });
+  it('an item archived after scheduling leaves the count and the remaining items still open', async () => {
+    const kept = randomUUID();
+    await owner`insert into stk_items(id,org_id,name,uom) values(${kept},${org},'Synthetic kept item','unit')`;
+    const p = await createCountSchedule(ctx(), plan({ itemIds: [item, kept] }));
+    await owner`update stk_items set archived_at=now() where id=${item}`;
+    expect(await reconcilePhysicalCounts(ctx(), at)).toBe(1);
+    const [o] = await owner`select lines from stk_count_occurrences where schedule_id=${p.id}`;
+    expect(o.lines.map((line: { itemId: string }) => line.itemId)).toEqual([kept]);
+  });
+  it('a reader without membership gets the feed without count rows and never an error', async () => {
+    await createCountSchedule(ctx(), plan());
+    await reconcilePhysicalCounts(ctx(), at);
+    const stranger = randomUUID();
+    await owner`insert into profiles(id) values(${stranger})`;
+    await owner`insert into app_notifications(scope,org_id,kind,title) values('org',${org},'synthetic.note','Synthetic note')`;
+    const [count] =
+      await owner`select id from app_notifications where org_id=${org} and kind='stock.physical_count.due'`;
+    const reader = ctx(org, stranger);
+    const feed = await listFeed(reader);
+    expect(feed.items.map((i) => i.kind)).toEqual(['synthetic.note']);
+    // The badge and the list agree without Stock access too.
+    expect(await unreadCount(reader)).toBe(1);
+    await expect(markRead(reader, count.id)).rejects.toMatchObject({ status: 404 });
+    await expect(dismiss(reader, count.id)).rejects.toMatchObject({ status: 404 });
+    expect(await readAll(reader)).toBe(1);
+    expect(await unreadCount(reader)).toBe(0);
+    // A member with Stock access still sees the count row next to the ordinary one.
+    const own = await listFeed(ctx());
+    expect(own.items.map((i) => i.kind).sort()).toEqual([
+      'stock.physical_count.due',
+      'synthetic.note',
+    ]);
+    expect(await unreadCount(ctx())).toBe(2);
+  });
   it('another organization cannot query, confirm, select or project the count', async () => {
     await createCountSchedule(ctx(), plan());
     await reconcilePhysicalCounts(ctx(), at);
@@ -324,6 +423,8 @@ describe('periodic physical counts against native PostgreSQL', () => {
       createCountSchedule(ctx(other), plan({ warehouseId: otherWh })),
     ).rejects.toMatchObject({ status: 400 });
     expect((await listFeed(ctx(other))).items).toHaveLength(0);
+    const [notice] = await owner`select id from app_notifications where org_id=${org}`;
+    await expect(markRead(ctx(other), notice.id)).rejects.toMatchObject({ status: 404 });
     await expect(createCountSchedule(ctx(), plan({ warehouseId: otherWh }))).rejects.toMatchObject({
       status: 404,
     });

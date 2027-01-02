@@ -1,6 +1,7 @@
 import type { RequestHandler } from '@sveltejs/kit';
 import { json, error } from '@sveltejs/kit';
 import { z } from 'zod';
+import { requireFinanceProvider } from '$server/services/finance-availability';
 import { getCoreCtx } from '$server/auth/core-ctx';
 import { parseBody } from '$server/api/validate';
 import { requireOrgCapability } from '$server/services/rbac.service';
@@ -12,10 +13,11 @@ export const GET: RequestHandler = async ({ locals, url }) => {
   await requireOrgCapability(locals, 'finance', 'view');
   const ctx = await getCoreCtx(locals);
   if (!ctx) throw error(401);
-  const requestedProvider = url.searchParams.get('provider') ?? 'susii';
+  const requestedProvider = url.searchParams.get('provider');
   const parsedProvider = z.enum(['susii', 'sunat-sire']).safeParse(requestedProvider);
   if (!parsedProvider.success) throw error(400, 'Unsupported finance source provider.');
   const provider = parsedProvider.data;
+  await requireFinanceProvider(ctx, provider);
   const source = await getSource(ctx, provider);
   // Never return the raw secret blob to the client.
   return json({
@@ -26,7 +28,7 @@ export const GET: RequestHandler = async ({ locals, url }) => {
 };
 
 const putSchema = z.object({
-  provider: z.enum(['susii', 'sunat-sire']).default('susii'),
+  provider: z.enum(['susii', 'sunat-sire']),
   username: z.string().max(500).optional(),
   password: z.string().max(500).optional(),
   clientSecret: z.string().max(500).optional(),
@@ -40,6 +42,7 @@ export const PUT: RequestHandler = async ({ locals, request }) => {
   if (!ctx) throw error(401);
   const body = await parseBody(request, putSchema);
   const provider = body.provider;
+  await requireFinanceProvider(ctx, provider);
   const username = typeof body.username === 'string' ? body.username.trim() : '';
   const password = typeof body.password === 'string' ? body.password.trim() : '';
   const clientSecret = typeof body.clientSecret === 'string' ? body.clientSecret.trim() : '';
@@ -50,7 +53,7 @@ export const PUT: RequestHandler = async ({ locals, request }) => {
     config =
       provider === 'sunat-sire'
         ? parseSunatSourceConfig(body.config)
-        : z.object({ businessId: z.number().int().positive().nullable() }).parse(body.config);
+        : z.object({ businessId: z.number().int().positive() }).parse(body.config);
   } catch (cause) {
     const message = cause instanceof Error ? cause.message : 'invalid connector configuration';
     throw error(400, message.slice(0, 300));
@@ -76,7 +79,7 @@ export const PUT: RequestHandler = async ({ locals, request }) => {
   await upsertSource(ctx, provider, {
     config,
     secretRefs,
-    enabled: body.enabled !== false,
+    enabled: provider === 'susii' || body.enabled !== false,
   });
   return json({ ok: true });
 };

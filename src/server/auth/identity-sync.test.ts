@@ -1,43 +1,59 @@
-import { describe, it, expect, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { syncGoogleLogin } from './identity-sync.js';
 
-function fakeAdmin() {
-  const calls: Record<string, unknown[]> = { profiles: [], user_identities: [] };
+type Row = Record<string, unknown>;
+
+/** Upserts like PostgREST: a conflict merges, or is skipped with ignoreDuplicates. */
+function fakeAdmin(identities: Row[] = []) {
+  const profiles: Row[] = [];
   return {
-    calls,
-    from(table: string) {
-      return {
-        upsert: (row: unknown, _opts?: unknown) => {
-          calls[table].push(row);
-          return Promise.resolve({ error: null });
-        },
-      };
-    },
+    profiles,
+    identities,
+    from: (table: string) => ({
+      upsert: async (value: unknown, opts?: unknown) => {
+        const row = value as Row;
+        const rows = table === 'profiles' ? profiles : identities;
+        const keys = (opts as { onConflict: string }).onConflict.split(',');
+        const found = rows.find((r) => keys.every((k) => r[k] === row[k]));
+        if (!found) rows.push(row);
+        else if (!(opts as { ignoreDuplicates?: boolean }).ignoreDuplicates)
+          Object.assign(found, row);
+        return { error: null };
+      },
+    }),
   };
 }
 
+const user = { id: 'u1', email: 'fixture@example.test', user_metadata: { full_name: 'Fixture' } };
+
 describe('syncGoogleLogin', () => {
-  it('upserts a profile and a sealed google identity', async () => {
-    const admin = fakeAdmin();
-    const seal = vi.fn(() => ({ ciphertext: 'cafe', iv: 'beef' }));
-    await syncGoogleLogin(admin as never, seal, {
-      user: { id: '11111111-1111-1111-1111-111111111111', email: 'nik@example.com', user_metadata: { full_name: 'Nik P' }, app_metadata: { provider: 'google' } },
-      providerRefreshToken: 'rt-123',
-      providerScope: 'email profile',
-    });
-    expect(admin.calls.profiles[0]).toMatchObject({ id: '11111111-1111-1111-1111-111111111111', email: 'nik@example.com', display_name: 'Nik P' });
-    expect(seal).toHaveBeenCalledWith(expect.stringContaining('rt-123'));
-    expect(admin.calls.user_identities[0]).toMatchObject({ user_id: '11111111-1111-1111-1111-111111111111', provider: 'google', kind: 'oauth', external_id: 'nik@example.com', secret_ciphertext: 'cafe', secret_iv: 'beef' });
+  it('leaves an existing row with a stored credential unchanged', async () => {
+    const existing = {
+      user_id: 'u1',
+      provider: 'google',
+      external_id: 'fixture@example.test',
+      scope: 'stored scope',
+      secret_ciphertext: 'sealed',
+      secret_iv: 'iv',
+      updated_at: 'before',
+    };
+    const admin = fakeAdmin([{ ...existing }]);
+    await syncGoogleLogin(admin, user);
+    expect(admin.identities).toEqual([existing]);
+    expect(admin.profiles[0]).toMatchObject({ id: 'u1', display_name: 'Fixture' });
   });
 
-  it('skips sealing when no refresh token', async () => {
+  it('gives a new user a Google row with no credential or scope', async () => {
     const admin = fakeAdmin();
-    const seal = vi.fn(() => ({ ciphertext: 'x', iv: 'y' }));
-    await syncGoogleLogin(admin as never, seal, {
-      user: { id: 'u2', email: 'a@b.com', user_metadata: {}, app_metadata: { provider: 'google' } },
-      providerRefreshToken: null, providerScope: null,
+    await syncGoogleLogin(admin, user);
+    expect(admin.identities).toHaveLength(1);
+    expect(admin.identities[0]).toMatchObject({
+      user_id: 'u1',
+      provider: 'google',
+      kind: 'oauth',
+      external_id: 'fixture@example.test',
     });
-    expect(seal).not.toHaveBeenCalled();
-    expect(admin.calls.user_identities[0]).toMatchObject({ secret_ciphertext: null, secret_iv: null });
+    for (const field of ['scope', 'secret_ciphertext', 'secret_iv'])
+      expect(admin.identities[0]).not.toHaveProperty(field);
   });
 });

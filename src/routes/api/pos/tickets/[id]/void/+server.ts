@@ -8,10 +8,15 @@ import { requireOrgCapability } from '$server/services/rbac.service';
 import { voidTicket } from '$server/services/pos.service';
 import { handlePosError } from '../../../_errors';
 
-/** `refund` says where the money went (spec 2026-10-13 I4); absent = cash. */
-const postSchema = z.object({ refund: z.enum(['cash', 'credit', 'none']).optional() });
+/** `refund` says where the money went (spec 2026-10-13 I4); absent = cash.
+ *  `neverArrived` names payments that never came in; `refund` covers the rest. */
+const postSchema = z.object({
+  refund: z.enum(['cash', 'credit', 'none']).optional(),
+  neverArrived: z.array(z.uuid()).max(50).optional(),
+  reason: z.string().trim().max(200).optional(),
+});
 
-/** POST /api/pos/tickets/:id/void — body `{ refund?: 'cash'|'credit'|'none' }`. */
+/** POST /api/pos/tickets/:id/void */
 export const POST: RequestHandler = async ({ locals, params, request }) => {
   const ctx = await getCoreCtx(locals);
   if (!ctx) throw error(401);

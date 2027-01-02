@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type { ModuleRelationships } from '../modules/relationships';
 
+/** Stock's half, attached to the Stock module (`modules/stock/facts.ts`). */
 export const stockCountRelationships = {
   publishes: [
     { id: 'stock.physical_count.due', version: 1 },
@@ -9,11 +10,28 @@ export const stockCountRelationships = {
   capabilities: [
     { id: 'stock.physical_count.read', version: 1, mode: 'query' },
     { id: 'stock.physical_count.confirm', version: 1, mode: 'command' },
+    { id: 'stock.physical_count.reconcile', version: 1, mode: 'command' },
+    { id: 'stock.physical_count.scheduled_orgs', version: 1, mode: 'query' },
+  ],
+  // The notice opens and closes in the Stock transaction, so these are direct calls, not events.
+  consumes: [
+    { id: 'notifications.count_notice.project', version: 1, required: true },
+    { id: 'notifications.count_notice.resolve', version: 1, required: true },
   ],
 } as const satisfies ModuleRelationships;
+/** Core Notifications' half. */
+// shortcut: kept in the Stock contract file because core Notifications has no module entry, move it when Notifications becomes a module or gets its own contract file.
 export const countNotificationRelationships = {
   subscribes: [{ event: 'stock.physical_count.due', version: 1, required: true }],
-  consumes: [{ id: 'stock.physical_count.read', version: 1, required: true }],
+  capabilities: [
+    { id: 'notifications.count_notice.project', version: 1, mode: 'command' },
+    { id: 'notifications.count_notice.resolve', version: 1, mode: 'command' },
+  ],
+  consumes: [
+    { id: 'stock.physical_count.read', version: 1, required: true },
+    { id: 'stock.physical_count.reconcile', version: 1, required: true },
+    { id: 'stock.physical_count.scheduled_orgs', version: 1, required: true },
+  ],
 } as const satisfies ModuleRelationships;
 
 export const physicalCountEventSchema = z

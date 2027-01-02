@@ -217,6 +217,55 @@ describe('Picker rows render through DataTable', () => {
     unmount();
     cleanup();
   });
+
+  it('a remote row cannot be picked once the search has changed, until its own result arrives', async () => {
+    const replies: ((result: Row[]) => void)[] = [];
+    const loadRows = vi.fn(
+      () => new Promise<PickerLoadResult<Row>>((resolve) => replies.push(resolve)),
+    );
+    const onPick = vi.fn();
+    const { unmount } = mount({ rows: undefined, loadRows, onPick });
+    await waitFor(() => expect(replies).toHaveLength(1));
+    replies[0]([rows[0]]);
+    const alpha = await rowByName('Alpha');
+    const search = document.querySelector<HTMLInputElement>('input[type="search"]')!;
+
+    const tryEveryWay = async () => {
+      expect(actionButton(alpha).disabled).toBe(true);
+      await fireEvent.click(actionButton(alpha));
+      await fireEvent.dblClick(alpha);
+      expect(onPick).not.toHaveBeenCalled();
+    };
+    await fireEvent.input(search, { target: { value: 'beta' } });
+    await tryEveryWay(); // before the request leaves
+    await waitFor(() => expect(replies).toHaveLength(2));
+    await tryEveryWay(); // while it is on its way
+
+    replies[1]([rows[1]]);
+    await fireEvent.click(actionButton(await rowByName('Beta')));
+    expect(onPick).toHaveBeenCalledExactlyOnceWith(rows[1]);
+    unmount();
+    cleanup();
+  });
+
+  it('drops a reply to the previous search that lands before the next request', async () => {
+    const replies: ((result: Row[]) => void)[] = [];
+    const loadRows = vi.fn(
+      () => new Promise<PickerLoadResult<Row>>((resolve) => replies.push(resolve)),
+    );
+    const { unmount } = mount({ rows: undefined, loadRows });
+    await waitFor(() => expect(replies).toHaveLength(1));
+    await fireEvent.input(document.querySelector('input[type="search"]')!, {
+      target: { value: 'beta' },
+    });
+    replies[0]([rows[0]]);
+    await waitFor(() => expect(replies).toHaveLength(2));
+    expect(document.body.textContent).not.toContain('Alpha');
+    replies[1]([rows[1]]);
+    await rowByName('Beta');
+    unmount();
+    cleanup();
+  });
 });
 
 import DirtyFixture from './Picker.dirty.fixture.svelte';

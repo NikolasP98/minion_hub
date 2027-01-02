@@ -11,7 +11,7 @@ import { processOrgNotifications } from '$server/services/notif.service';
 // of the notifications tick route.
 import '$server/services/stock.service';
 import { physicalCountEventSchema } from '$lib/stock/physical-count-contracts';
-import { reconcilePhysicalCounts } from '$server/services/stock-physical-counts';
+import { stockCountReconcileV1 } from '$server/modules/stock-counts.capabilities';
 
 // Loosely typed on purpose — `type` drives the switch below; unknown types are
 // forward-compat (200 {ignored:true}), not a validation error. Per-type field
@@ -40,7 +40,7 @@ export const POST: RequestHandler = async ({ request }) => {
     case 'stock.physical_count.due':
     case 'stock.physical_count.confirmed':
       if (!physicalCountEventSchema.safeParse(event).success) return json({ ignored: true });
-      await reconcilePhysicalCounts(ctx);
+      await stockCountReconcileV1.execute(ctx);
       return json({ ok: true });
     case 'finance.invoices_upserted':
       // Idempotent: invalidateTags just re-clears already-clear cache tags.
