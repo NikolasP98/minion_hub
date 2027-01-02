@@ -52,6 +52,16 @@ describe('groupReleasesByDay', () => {
     expect(day.prs.map((p) => p.number)).toEqual([2, 1]);
   });
 
+  it('keeps legitimate PR links and drops unsafe stored destinations when rendering', () => {
+    const input = row('a', 'hub-v2026.10.15', '2026-10-15T01:00:00Z', {}, [1]);
+    input.prs.push(
+      { number: 2, title: 'External protocol', url: 'file:///fixture' },
+      { number: 3, title: 'Ambiguous destination', url: '//example.invalid/pr/3' },
+    );
+
+    expect(groupReleasesByDay([input])[0].prs).toEqual([input.prs[0]]);
+  });
+
   it('never mutates the input rows', () => {
     const input = [
       row('b', 'hub-v2026.10.15-1', '2026-10-15T02:00:00Z', { Nuevo: { pos: ['x'] } }, [2]),
