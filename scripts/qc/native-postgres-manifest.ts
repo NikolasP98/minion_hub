@@ -1331,6 +1331,14 @@ export const NATIVE_POSTGRES_MANIFEST = {
       ],
     },
     {
+      file: 'src/server/services/scheduling-public-notice.sql.integration.test.ts',
+      minimumAssertions: 2,
+      requiredBehaviors: [
+        'public booking notice against native PostgreSQL rights the notice rights migration is recorded and app_ledger cannot write outside its organization',
+        'public booking notice against native PostgreSQL rights a site booking through the public link writes one manager notice that only that organization’s managers read',
+      ],
+    },
+    {
       file: 'src/server/services/role-simulation.sql.integration.test.ts',
       minimumAssertions: 9,
       requiredBehaviors: [
