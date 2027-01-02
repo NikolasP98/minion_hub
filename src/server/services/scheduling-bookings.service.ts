@@ -118,6 +118,7 @@ import {
   writeSaleMarkInTx,
   type SaleStockMark,
 } from './pos/sale-appointments';
+import { resolveWalletIdentity, walletOwnedPredicate } from './pos/wallet-identity';
 import { PosError } from './pos/errors';
 import { unlinkedServiceChargesInTx } from './pos/unlinked-charge';
 import { isUniqueViolation } from './pos/db-errors';
@@ -662,21 +663,12 @@ async function bookOccurrenceInTx(
         })
       )?.id ?? null;
 
-  // Same rule as crmContactId: a client-supplied plan id is a hint, not
-  // authority. A foreign/stale one is dropped rather than stored as a dangling
-  // pointer the drawer would then fail to resolve. (packageGrantId needs no
-  // check here — `redeemSessionInTx` loads the grant org-scoped and throws.)
-  let paymentPlanId: string | null = null;
-  if (input.paymentPlanId) {
-    const [plan] = await tx
-      .select({ id: posPaymentPlans.id })
-      .from(posPaymentPlans)
-      .where(
-        and(eq(posPaymentPlans.id, input.paymentPlanId), eq(posPaymentPlans.orgId, ctx.tenantId)),
-      )
-      .limit(1);
-    paymentPlanId = plan?.id ?? null;
-  }
+  // A supplied plan is a hint. Only stamp it when it exists for this client.
+  const paymentPlanId =
+    input.paymentPlanId &&
+    (await clientOwnsPlanInTx(tx, ctx.tenantId, input.paymentPlanId, { partyId, crmContactId }))
+      ? input.paymentPlanId
+      : null;
   const uid = input.uid ?? globalThis.crypto.randomUUID();
   const status = occ.status ?? (et.requiresConfirmation ? 'pending' : 'accepted');
 
@@ -732,7 +724,7 @@ async function bookOccurrenceInTx(
     await redeemSessionInTx(
       tx,
       ctx.tenantId,
-      { grantId: input.packageGrantId, bookingId: row.id, actor: input.actor },
+      { grantId: input.packageGrantId, booking: row, actor: input.actor },
       occ.today,
     );
   }
@@ -3520,6 +3512,39 @@ function serviceEditGate(tx: CoreTx, ctx: CoreCtx, patch: UpdateBookingInput) {
     : null;
 }
 
+async function clientOwnsPlanInTx(
+  tx: CoreTx,
+  orgId: string,
+  planId: string,
+  { partyId, crmContactId }: { partyId: string | null; crmContactId: string | null },
+  /** `lock: false` when the appointment row is already locked: that lock comes after this one. */
+  options: { lock?: boolean } = {},
+): Promise<boolean> {
+  if (!partyId && !crmContactId) return false;
+  const identity = await resolveWalletIdentity(
+    tx,
+    orgId,
+    partyId ? { partyId } : { crmContactId },
+    options,
+  ).catch((error: unknown) => {
+    if (error instanceof PosError && error.code === 'wallet_identity_unavailable') return null;
+    throw error;
+  });
+  if (!identity) return false;
+  const [plan] = await tx
+    .select({ id: posPaymentPlans.id })
+    .from(posPaymentPlans)
+    .where(
+      and(
+        eq(posPaymentPlans.id, planId),
+        eq(posPaymentPlans.orgId, orgId),
+        walletOwnedPredicate(orgId, identity, posPaymentPlans),
+      ),
+    )
+    .limit(1);
+  return Boolean(plan);
+}
+
 async function updateBookingInTx(
   tx: CoreTx,
   ctx: CoreCtx,
@@ -3660,6 +3685,23 @@ async function updateBookingInTx(
   if (patch.crmContactId !== undefined)
     setField('crmContactId', patch.crmContactId, existing.crmContactId);
   if (patch.partyId !== undefined) setField('partyId', patch.partyId, existing.partyId);
+  if (existing.paymentPlanId && ('partyId' in set || 'crmContactId' in set)) {
+    const client = {
+      partyId: patch.partyId === undefined ? existing.partyId : patch.partyId,
+      crmContactId: patch.crmContactId === undefined ? existing.crmContactId : patch.crmContactId,
+    };
+    // A plan may fund a visit without a client, never one of another client.
+    if (
+      (client.partyId || client.crmContactId) &&
+      !(await clientOwnsPlanInTx(tx, ctx.tenantId, existing.paymentPlanId, client, { lock: false }))
+    ) {
+      setField('paymentPlanId', null, existing.paymentPlanId);
+      await tx
+        .update(posPaymentPlans)
+        .set({ bookingId: null })
+        .where(and(eq(posPaymentPlans.orgId, ctx.tenantId), eq(posPaymentPlans.bookingId, id)));
+    }
+  }
   if (patch.eventTypeId !== undefined)
     setField('eventTypeId', patch.eventTypeId, existing.eventTypeId);
   if (productId !== undefined) setField('productId', productId, existing.productId);
