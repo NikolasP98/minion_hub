@@ -10,12 +10,13 @@ import type { CoreTx } from '$server/db/with-org-core';
  * ticks remain the durability fallback; there is no outbox table in v1.
  */
 export type HubEvent =
-	| { type: 'finance.invoices_upserted'; orgId: string; created: number; updated: number }
-	| { type: 'booking.created'; orgId: string; bookingId: string }
-	| { type: 'ticket.status_changed'; orgId: string; issueId: string; old: string; new: string }
-	| { type: 'stock.entry_submitted'; orgId: string; entryId: string; entryType: string };
+  | import('$lib/stock/physical-count-contracts').PhysicalCountEvent
+  | { type: 'finance.invoices_upserted'; orgId: string; created: number; updated: number }
+  | { type: 'booking.created'; orgId: string; bookingId: string }
+  | { type: 'ticket.status_changed'; orgId: string; issueId: string; old: string; new: string }
+  | { type: 'stock.entry_submitted'; orgId: string; entryId: string; entryType: string };
 
 /** Emit inside an open tx — PG delivers on commit. Payload must stay small (<8KB, NOTIFY's hard limit). */
 export async function emitHubEvent(tx: CoreTx, event: HubEvent): Promise<void> {
-	await tx.execute(sql`select pg_notify('hub_events', ${JSON.stringify(event)})`);
+  await tx.execute(sql`select pg_notify('hub_events', ${JSON.stringify(event)})`);
 }

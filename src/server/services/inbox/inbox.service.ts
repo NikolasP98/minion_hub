@@ -1,6 +1,9 @@
+import { stockCountReadV1 } from '$server/modules/stock-counts.capabilities';
 import { error } from '@sveltejs/kit';
-import { and, desc, eq, inArray, isNull, lt, or, sql } from 'drizzle-orm';
-import { withOrgCore, type CoreTx } from '$server/db/with-org-core';
+import { and, desc, eq, inArray, isNull, lt, ne, or, sql } from 'drizzle-orm';
+import { currentAmbientOrgTx } from '$server/db/ambient-org-tx';
+import { getOrgTransactionDb } from '$server/db/pg-client';
+import { applyOrgTxScope, withOrgCore, type CoreTx } from '$server/db/with-org-core';
 import { appNotifications, appNotificationReads } from '$server/db/pg-inbox-schema';
 import { isSusiiEnabled, lockFinanceImport } from '$server/services/finance-availability';
 import { listOrgCapabilityKeys } from '$server/services/rbac.service';
@@ -43,27 +46,99 @@ export interface Draft {
 const a = appNotifications;
 const r = appNotificationReads;
 
+const COUNT_KIND = 'stock.physical_count.due';
+const STOCK_ACTIONS = ['view', 'create', 'edit', 'delete', 'export', 'manage'] as const;
+
 /** Column list a reader may see: global ∪ org (already org-filtered by RLS and
  *  the explicit org_id branch below) ∪ role where the reader holds the
  *  capability in THIS org ∪ user = the reader. Shared by listFeed, unreadCount
- *  and the per-id guard markRead/dismiss use before writing read state. */
-function visibilityPredicate(profileId: string, capabilityKeys: string[]) {
-  const roleBranch =
+ *  and the per-id guard markRead/dismiss use before writing read state.
+ *  Stock count rows ignore the cached keys: `countKeys` null admits every
+ *  eligible one as a candidate, a list admits only those live capabilities. */
+function visibilityPredicate(
+  profileId: string,
+  capabilityKeys: string[],
+  countKeys: string[] | null,
+) {
+  const ordinary =
     capabilityKeys.length > 0
-      ? and(eq(a.scope, 'role'), inArray(a.capability, capabilityKeys))
+      ? and(ne(a.kind, COUNT_KIND), inArray(a.capability, capabilityKeys))
       : sql`false`;
+  const counts =
+    countKeys?.length === 0
+      ? sql`false`
+      : and(
+          eq(a.kind, COUNT_KIND),
+          countKeys ? inArray(a.capability, countKeys) : undefined,
+          sql`(${stockCountReadV1.noticeEligible(a.orgId, a.subjectId)})`,
+        );
   return or(
     eq(a.scope, 'global'),
     eq(a.scope, 'org'),
-    roleBranch,
+    and(eq(a.scope, 'role'), or(ordinary, counts)),
     and(eq(a.scope, 'user'), eq(a.profileId, profileId)),
   );
 }
 
-async function resolveReaderScope(ctx: CoreCtx): Promise<string[]> {
-  if (!ctx.profileId) throw error(401, 'Authentication required');
-  return listOrgCapabilityKeys(ctx.tenantId, ctx.profileId);
+/** Live Stock capabilities that admit count rows, from a lock-free read-only snapshot
+ *  in its own transaction. Refused or failed means no count rows, never a failed feed. */
+async function liveCountKeys(ctx: CoreCtx): Promise<string[]> {
+  try {
+    const { resolveFreshCapabilitiesReadOnlyInTransaction } = await import('../rbac.service');
+    // The RLS pool has one connection: end a shared request transaction before opening this one.
+    const ambient = currentAmbientOrgTx();
+    if (ambient && !ambient.closed) await ambient.release();
+    const { capabilities } = await getOrgTransactionDb(ctx.db).transaction(
+      async (tx) => {
+        await applyOrgTxScope(tx, ctx.tenantId, ctx.profileId!);
+        return resolveFreshCapabilitiesReadOnlyInTransaction(tx, ctx.tenantId, ctx.profileId!);
+      },
+      { isolationLevel: 'repeatable read', accessMode: 'read only' },
+    );
+    if (!capabilities.can('stock', 'view') || !capabilities.can('stock.counts', 'view')) return [];
+    return STOCK_ACTIONS.filter((action) => capabilities.can('stock', action)).map(
+      (action) => `stock:${action}`,
+    );
+  } catch (err) {
+    // A reader without membership is expected; anything else would hide count rows with no trace.
+    if (!(
+      err &&
+      typeof err === 'object' &&
+      'code' in err &&
+      err.code === 'operator_principal_inactive'
+    ))
+      console.error('[inbox] live Stock access read failed', ctx.tenantId, err);
+    return [];
+  }
 }
+
+const MET_COUNT_ROWS = Symbol('met count rows');
+
+/** Runs `work` once with every eligible count row as a candidate. Only when it
+ *  returns MET_COUNT_ROWS (before writing anything) is live Stock access read,
+ *  after that transaction has ended, and `work` run again with the answer. A
+ *  feed without count rows therefore costs no extra query and takes no lock. */
+async function withReaderScope<T>(
+  ctx: CoreCtx,
+  work: (
+    tx: CoreTx,
+    visible: ReturnType<typeof visibilityPredicate>,
+    candidates: boolean,
+  ) => Promise<T | typeof MET_COUNT_ROWS>,
+): Promise<T> {
+  if (!ctx.profileId) throw error(401, 'Authentication required');
+  const capabilityKeys = await listOrgCapabilityKeys(ctx.tenantId, ctx.profileId);
+  const run = (countKeys: string[] | null) =>
+    withOrgCore(ctx, (tx) =>
+      work(tx, visibilityPredicate(ctx.profileId!, capabilityKeys, countKeys), countKeys === null),
+    );
+  const first = await run(null);
+  if (first !== MET_COUNT_ROWS) return first;
+  return (await run(await liveCountKeys(ctx))) as T;
+}
+
+const isCount = sql<boolean>`${a.kind} = ${COUNT_KIND}`;
+const inOrg = (ctx: CoreCtx) => or(isNull(a.orgId), eq(a.orgId, ctx.tenantId));
 
 /** `expires_at`-aware "still active" filter — an expired row leaves the feed
  *  the same way a resolved one does, without needing a sweep job. */
@@ -84,13 +159,8 @@ export async function listFeed(
   opts: ListFeedOptions = {},
 ): Promise<{ items: FeedItem[]; nextCursor: string | null }> {
   const limit = Math.min(Math.max(opts.limit ?? 20, 1), 100);
-  return withOrgCore(ctx, async (tx) => {
-    const capabilityKeys = await resolveReaderScope(ctx);
-    const conditions = [
-      or(isNull(a.orgId), eq(a.orgId, ctx.tenantId)),
-      visibilityPredicate(ctx.profileId!, capabilityKeys),
-      notExpired,
-    ];
+  return withReaderScope(ctx, async (tx, visible, candidates) => {
+    const conditions = [inOrg(ctx), visible, notExpired];
     if (!opts.includeResolved) conditions.push(isNull(a.resolvedAt));
     // Dismissed is per reader and permanent for the feed (unreadCount agrees).
     conditions.push(isNull(r.dismissedAt));
@@ -116,6 +186,7 @@ export async function listFeed(
       .where(and(...conditions))
       .orderBy(desc(a.createdAt))
       .limit(limit + 1);
+    if (candidates && rows.some((row) => row.kind === COUNT_KIND)) return MET_COUNT_ROWS;
 
     const page = rows.slice(0, limit);
     const nextCursor = rows.length > limit ? page[page.length - 1].createdAt.toISOString() : null;
@@ -127,43 +198,27 @@ export async function listFeed(
 }
 
 export async function unreadCount(ctx: CoreCtx): Promise<number> {
-  return withOrgCore(ctx, async (tx) => {
-    const capabilityKeys = await resolveReaderScope(ctx);
+  return withReaderScope(ctx, async (tx, visible, candidates) => {
     const [row] = await tx
-      .select({ count: sql<number>`count(*)` })
+      .select({
+        count: sql<number>`count(*)`,
+        counts: sql<number>`count(*) filter (where ${isCount})`,
+      })
       .from(a)
       .leftJoin(r, and(eq(r.notificationId, a.id), eq(r.profileId, ctx.profileId!)))
       .where(
         and(
-          or(isNull(a.orgId), eq(a.orgId, ctx.tenantId)),
-          visibilityPredicate(ctx.profileId!, capabilityKeys),
+          inOrg(ctx),
+          visible,
           notExpired,
           isNull(a.resolvedAt),
           isNull(r.readAt),
           isNull(r.dismissedAt),
         ),
       );
+    if (candidates && Number(row?.counts ?? 0) > 0) return MET_COUNT_ROWS;
     return Number(row?.count ?? 0);
   });
-}
-
-/** Throws 404 if `notificationId` isn't visible to this reader — the guard
- *  markRead/dismiss share so a caller can't toggle read state on a row outside
- *  their scope tiers (an id is guessable; visibility must still be enforced). */
-async function assertVisible(tx: CoreTx, ctx: CoreCtx, notificationId: string): Promise<void> {
-  const capabilityKeys = await resolveReaderScope(ctx);
-  const [row] = await tx
-    .select({ id: a.id })
-    .from(a)
-    .where(
-      and(
-        eq(a.id, notificationId),
-        or(isNull(a.orgId), eq(a.orgId, ctx.tenantId)),
-        visibilityPredicate(ctx.profileId!, capabilityKeys),
-      ),
-    )
-    .limit(1);
-  if (!row) throw error(404, 'Notification not found');
 }
 
 async function upsertRead(
@@ -187,26 +242,22 @@ async function upsertRead(
  *  can't fan out, so it falls back to just the clicked id. Returns every
  *  notification id actually marked read, for the caller to sync its list. */
 export async function markRead(ctx: CoreCtx, notificationId: string): Promise<string[]> {
-  if (!ctx.profileId) throw error(401, 'Authentication required');
-  return withOrgCore(ctx, async (tx) => {
-    const capabilityKeys = await resolveReaderScope(ctx);
-    const visible = and(
-      or(isNull(a.orgId), eq(a.orgId, ctx.tenantId)),
-      visibilityPredicate(ctx.profileId!, capabilityKeys),
-    );
+  return withReaderScope(ctx, async (tx, visible, candidates) => {
+    const inScope = and(inOrg(ctx), visible);
     const [clicked] = await tx
-      .select({ id: a.id, href: a.href })
+      .select({ id: a.id, href: a.href, isCount })
       .from(a)
-      .where(and(eq(a.id, notificationId), visible))
+      .where(and(eq(a.id, notificationId), inScope))
       .limit(1);
     if (!clicked) throw error(404, 'Notification not found');
 
     const sameTarget = clicked.href !== null ? eq(a.href, clicked.href) : eq(a.id, clicked.id);
     const toMark = await tx
-      .select({ id: a.id })
+      .select({ id: a.id, isCount })
       .from(a)
       .leftJoin(r, and(eq(r.notificationId, a.id), eq(r.profileId, ctx.profileId!)))
-      .where(and(sameTarget, visible, notExpired, isNull(a.resolvedAt), isNull(r.readAt)));
+      .where(and(sameTarget, inScope, notExpired, isNull(a.resolvedAt), isNull(r.readAt)));
+    if (candidates && [clicked, ...toMark].some((row) => row.isCount)) return MET_COUNT_ROWS;
 
     const ids = toMark.length > 0 ? toMark.map((row) => row.id) : [clicked.id];
     const now = new Date();
@@ -218,40 +269,36 @@ export async function markRead(ctx: CoreCtx, notificationId: string): Promise<st
   });
 }
 
+/** Throws 404 if `notificationId` isn't visible to this reader — an id is
+ *  guessable, so visibility is enforced before any read state is written. */
 export async function dismiss(ctx: CoreCtx, notificationId: string): Promise<void> {
-  if (!ctx.profileId) throw error(401, 'Authentication required');
-  await withOrgCore(ctx, async (tx) => {
-    await assertVisible(tx, ctx, notificationId);
+  await withReaderScope(ctx, async (tx, visible, candidates) => {
+    const [row] = await tx
+      .select({ id: a.id, isCount })
+      .from(a)
+      .where(and(eq(a.id, notificationId), inOrg(ctx), visible))
+      .limit(1);
+    if (!row) throw error(404, 'Notification not found');
+    if (candidates && row.isCount) return MET_COUNT_ROWS;
     await upsertRead(tx, ctx.profileId!, notificationId, 'dismissedAt');
   });
 }
 
 export async function readAll(ctx: CoreCtx): Promise<number> {
-  if (!ctx.profileId) throw error(401, 'Authentication required');
-  return withOrgCore(ctx, async (tx) => {
-    const capabilityKeys = await resolveReaderScope(ctx);
-    const visible = await tx
-      .select({ id: a.id })
+  return withReaderScope(ctx, async (tx, visible, candidates) => {
+    const unread = await tx
+      .select({ id: a.id, isCount })
       .from(a)
       .leftJoin(r, and(eq(r.notificationId, a.id), eq(r.profileId, ctx.profileId!)))
-      .where(
-        and(
-          or(isNull(a.orgId), eq(a.orgId, ctx.tenantId)),
-          visibilityPredicate(ctx.profileId!, capabilityKeys),
-          notExpired,
-          isNull(a.resolvedAt),
-          isNull(r.readAt),
-        ),
-      );
-    if (visible.length === 0) return 0;
+      .where(and(inOrg(ctx), visible, notExpired, isNull(a.resolvedAt), isNull(r.readAt)));
+    if (candidates && unread.some((row) => row.isCount)) return MET_COUNT_ROWS;
+    if (unread.length === 0) return 0;
     const now = new Date();
     await tx
       .insert(r)
-      .values(
-        visible.map((v) => ({ profileId: ctx.profileId!, notificationId: v.id, readAt: now })),
-      )
+      .values(unread.map((v) => ({ profileId: ctx.profileId!, notificationId: v.id, readAt: now })))
       .onConflictDoUpdate({ target: [r.profileId, r.notificationId], set: { readAt: now } });
-    return visible.length;
+    return unread.length;
   });
 }
 

@@ -15,6 +15,7 @@ export type ModuleSlotId = 'crm.contact.grid' | 'finances.settings';
 export type ModuleContributionId = 'offers' | 'susii';
 
 export interface ModuleDefinition {
+  relationships?: import('./relationships').ModuleRelationships;
   id: string;
   appPrefixes: readonly string[];
   toggleId?: string;

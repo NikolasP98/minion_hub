@@ -348,6 +348,13 @@ function areaItems(area: AreaId, data: ModuleNavData): ModuleNavItem[] {
           matcher: own('/stock/entries'),
         },
         {
+          id: 'counts',
+          href: '/stock/counts',
+          label: m.count_title(),
+          icon: CalendarClock,
+          matcher: own('/stock/counts'),
+        },
+        {
           id: 'commitments',
           href: '/stock/commitments',
           label: m.stock_nav_commitments(),

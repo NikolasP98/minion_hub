@@ -10,8 +10,9 @@
  * violation; this module only hands it the exact invoiceId to collide with
  * (`CHAIN_INVOICE_ID` below).
  */
+import { STOCK_COUNT_CAPTURE_ID } from '../../../src/lib/routes/capture-fixtures';
 import { matrixUuid, humanId } from './ids';
-import { ORG_BUSINESS, userId } from './tenancy';
+import { ORG_BUSINESS, ORG_MODULES_OFF, userId } from './tenancy';
 import { PRODUCT_TRACKED, PRODUCT_RAW_MATERIAL_LINK, PRODUCT_CONSUMPTION_2_ITEMS } from './catalog';
 import type { SeedContext } from './db';
 
@@ -44,6 +45,39 @@ const ENTRY_CANCELLED = matrixUuid('stock.entry.cancelled');
 
 export async function seed(ctx: SeedContext): Promise<void> {
   const { sql, register, now } = ctx;
+  for (const [org, suffix] of [
+    [ORG_BUSINESS, 'a'],
+    [ORG_MODULES_OFF, 'b'],
+  ] as const) {
+    const warehouse = matrixUuid(`stock.periodic.schedule.${suffix}`, 'warehouse');
+    const item = matrixUuid(`stock.periodic.schedule.${suffix}`, 'item');
+    const schedule = matrixUuid(`stock.periodic.schedule.${suffix}`);
+    await sql`insert into stk_warehouses(id,org_id,name) values(${warehouse},${org},'Synthetic count warehouse') on conflict(id) do nothing`;
+    await sql`insert into stk_items(id,org_id,code,name,uom) values(${item},${org},${`COUNT-${suffix}`},'Synthetic count item','unit') on conflict(id) do nothing`;
+    await sql`insert into stk_count_schedules(id,org_id,warehouse_id,name,item_ids,interval_days,next_due_at,created_by)
+      values(${schedule},${org},${warehouse},'Synthetic periodic count',${sql.json([item])}::jsonb,7,${now.toISOString()},${userId('tenancy.user.counts-two-orgs')}) on conflict(id) do nothing`;
+    register(`stock.periodic.schedule.${suffix}`, {
+      table: 'stk_count_schedules',
+      where: { id: schedule },
+    });
+    if (suffix === 'a') {
+      const lines = [
+        {
+          itemId: item,
+          name: 'Synthetic count item',
+          uom: 'unit',
+          systemQty: '0',
+          countedQty: null,
+        },
+      ];
+      await sql`insert into stk_count_occurrences(id,org_id,schedule_id,warehouse_id,due_at,opened_at,lines,alert_capability)
+        values(${STOCK_COUNT_CAPTURE_ID},${org},${schedule},${warehouse},${now.toISOString()},${now.toISOString()},${sql.json(lines)}::jsonb,'stock:edit') on conflict(id) do nothing`;
+      register('stock.periodic.occurrence.a', {
+        table: 'stk_count_occurrences',
+        where: { id: STOCK_COUNT_CAPTURE_ID },
+      });
+    }
+  }
   const createdBy = userId('tenancy.user.owner');
 
   await sql`

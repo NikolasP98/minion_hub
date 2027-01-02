@@ -41,6 +41,7 @@ const KIND_LABELS: Record<string, () => string> = {
   'visit.unpaid': () => m.inboxKind_visit_unpaid(),
   'shift.open_after_hours': () => m.inboxKind_shift_open_after_hours(),
   'stock.low': () => m.inboxKind_stock_low(),
+  'stock.physical_count.due': () => m.count_title(),
   'service.paid_unscheduled': () => m.inboxKind_service_paid_unscheduled(),
   'package.expiring': () => m.inboxKind_package_expiring(),
   'plan.overdue': () => m.inboxKind_plan_overdue(),

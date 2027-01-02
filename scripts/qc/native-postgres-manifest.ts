@@ -907,6 +907,28 @@ export const NATIVE_POSTGRES_MANIFEST = {
   ],
   'qa-native': [
     {
+      file: 'src/server/services/stock-physical-counts.sql.integration.test.ts',
+      minimumAssertions: 16,
+      requiredBehaviors: [
+        'periodic physical counts against native PostgreSQL a failed core projection rolls back and retry creates one occurrence and notice',
+        'periodic physical counts against native PostgreSQL schedule updates affect future occurrences and never replace the open selection',
+        'periodic physical counts against native PostgreSQL concurrent and duplicate ticks create one occurrence and one shared notice',
+        'periodic physical counts against native PostgreSQL movement during counting is retained and explicit confirmation resolves all readers without posting',
+        'periodic physical counts against native PostgreSQL an exact confirmation retry returns its immutable receipt while a changed retry conflicts',
+        'periodic physical counts against native PostgreSQL competing confirmation and tick cannot reopen the notice',
+        'periodic physical counts against native PostgreSQL Stock Off hides the feed and badge and restore reuses the same overdue occurrence',
+        'periodic physical counts against native PostgreSQL current role removal suppresses notices despite a stale capability cache and restore admits them',
+        'periodic physical counts against native PostgreSQL feed reads return while another transaction holds the Stock write and authority locks',
+        'periodic physical counts against native PostgreSQL count page reads and a tick with nothing due return while another transaction holds the Stock write and authority locks',
+        'periodic physical counts against native PostgreSQL a tick takes no Stock gate while a count is merely open',
+        'periodic physical counts against native PostgreSQL an item archived after scheduling leaves the count and the remaining items still open',
+        'periodic physical counts against native PostgreSQL a reader without membership gets the feed without count rows and never an error',
+        'periodic physical counts against native PostgreSQL another organization cannot query, confirm, select or project the count',
+        'historical due-time reschedule refuses a confirmed due instant without changing history or blocking another schedule',
+        'historical due-time reschedule admits a distinct instant and repeated edits without merging a new obligation into history',
+      ],
+    },
+    {
       file: 'src/server/services/stock-work-recovery.sql.integration.test.ts',
       minimumAssertions: 58,
       requiredBehaviors: [

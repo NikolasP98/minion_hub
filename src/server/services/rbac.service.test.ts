@@ -524,6 +524,21 @@ describe('wouldRemoveLastOwner — multi-role last-owner guard', () => {
 });
 
 describe('apiWriteCapability — central hooks write guard mapping', () => {
+  test('count schedule writes require management while count confirmation requires edit', () => {
+    expect(apiWriteCapability('/api/stock/count-schedules', 'POST')).toEqual({
+      module: 'stock',
+      action: 'manage',
+    });
+    expect(apiWriteCapability('/api/stock/count-schedules/id', 'PUT')).toEqual({
+      module: 'stock',
+      action: 'manage',
+    });
+    expect(apiWriteCapability('/api/stock/counts/id', 'POST')).toEqual({
+      module: 'stock',
+      action: 'edit',
+    });
+    expect(apiWriteCapability('/api/stock/count-schedules', 'GET')).toBeNull();
+  });
   test.each(['/api/scheduling/links', '/api/scheduling/event-types'])(
     'preserves collection edit and item delete policy for %s',
     (path) => {

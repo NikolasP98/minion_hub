@@ -54,6 +54,21 @@ export const GATEWAY_SESSION_AUTHORITY_MATRIX: readonly MatrixEntry[] = ['a', 'b
 );
 
 export const MATRIX: readonly MatrixEntry[] = [
+  {
+    id: 'stock.periodic.occurrence.a',
+    domain: 'stock',
+    why: 'Stable unconfirmed observation for the count detail capture and local staff journey',
+  },
+  {
+    id: 'tenancy.user.counts-two-orgs',
+    domain: 'tenancy',
+    why: 'Signed-in periodic-count journey across two synthetic business organizations, one with Stock Off',
+  },
+  ...['a', 'b'].map((suffix) => ({
+    id: `stock.periodic.schedule.${suffix}`,
+    domain: 'stock' as const,
+    why: 'Independent synthetic warehouse/item schedule; confirmation never posts inventory',
+  })),
   ...['business', 'personal'].flatMap((kind) =>
     ['clinic', 'extras'].map((app) => ({
       id: `tenancy.org-app.${kind}.${app}`,

@@ -1031,6 +1031,11 @@ export function apiWriteCapability(
     return { module: 'settings', action: 'manage' };
   if (pathname === '/api/nav/access' || pathname === '/api/roles/overrides')
     return { module: 'roles', action: 'edit' };
+  if (
+    pathname === '/api/stock/count-schedules' ||
+    pathname.startsWith('/api/stock/count-schedules/')
+  )
+    return { module: 'stock', action: 'manage' };
   if (isSelfOnlyObservation(pathname, method)) return null;
   if (pathname.startsWith('/api/scheduling/public/')) return null; // anonymous booking
   // POST /api/join-requests (exact path only) is the APPLICANT creating their

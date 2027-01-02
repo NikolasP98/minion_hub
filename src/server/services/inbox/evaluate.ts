@@ -2,6 +2,7 @@ import { sql } from 'drizzle-orm';
 import { getCoreDb } from '$server/db/pg-client';
 import { insertNotifications, resolveByKeys } from '$server/services/inbox/inbox.service';
 import { INBOX_RULES } from '$server/services/inbox/rules';
+import { stockCountScheduledOrgsV1 } from '$server/modules/stock-counts.capabilities';
 import type { CoreCtx } from '$server/auth/core-ctx';
 
 /** Orgs with any scheduling or POS data — the practical stand-in for "POS or
@@ -12,7 +13,13 @@ async function listEvaluableOrgIds(): Promise<string[]> {
   const rows = (await db.execute(
     sql`select org_id from sched_resources union select org_id from pos_shifts`,
   )) as unknown as Array<{ org_id: string }>;
-  return [...new Set(rows.map((r) => r.org_id))];
+  // Stock owns its tables: organizations with an enabled count schedule come from its capability.
+  // Its failure costs only the count rule, never the tick for every other organization.
+  const counted = await stockCountScheduledOrgsV1.execute(db).catch((err) => {
+    console.error('[inbox-evaluate] count schedule discovery failed', err);
+    return [] as string[];
+  });
+  return [...new Set([...rows.map((r) => r.org_id), ...counted])];
 }
 
 export interface EvaluateOrgResult {
@@ -33,7 +40,9 @@ async function evaluateOrg(ctx: CoreCtx, now: Date): Promise<EvaluateOrgResult> 
   try {
     for (const rule of INBOX_RULES) {
       try {
-        const { upserts, resolve } = await rule.evaluate(ctx, now);
+        const { upserts, resolve, committed } = await rule.evaluate(ctx, now);
+        upserted += committed?.upserted ?? 0;
+        resolved += committed?.resolved ?? 0;
         // One transaction per rule; rows whose key already exists are skipped.
         if (upserts.length > 0) upserted += await insertNotifications(ctx, upserts);
         if (resolve.length > 0) {

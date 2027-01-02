@@ -117,6 +117,15 @@ beforeAll(async () => {
         '{"email":"Existing@Example.test","phone":"51987654321","private":"keep"}'),
       ('${otherContactId}', '${otherOrg}', 'Other Organization Customer', null,
         '{"email":"demo@example.test","private":"keep"}');
+    -- The feed query names the Stock count tables for every reader; they stay empty here.
+    create table app_modules (org_id text, module_id text, enabled boolean);
+    create table stk_warehouses (org_id text, id uuid, archived_at timestamptz);
+    create table stk_count_schedules (org_id text, id uuid, enabled boolean);
+    create table stk_count_occurrences (
+      org_id text, id uuid, schedule_id uuid, warehouse_id uuid, confirmed_at timestamptz
+    );
+    grant select on app_modules, stk_warehouses, stk_count_schedules, stk_count_occurrences
+      to app_ledger;
   `);
   await client.exec(
     await readFile(

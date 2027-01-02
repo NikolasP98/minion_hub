@@ -1,3 +1,4 @@
+import { stockCountDueRule } from './stock-count-due';
 import { appointmentOverdueRule } from './appointment-overdue';
 import { visitUnpaidRule } from './visit-unpaid';
 import { shiftOpenAfterHoursRule } from './shift-open-after-hours';
@@ -29,6 +30,7 @@ export type { Rule, RuleResult } from './types';
 // Narrow exception: `reminders-failing.ts` asks that RPC (outside the DB transaction) only for the
 // accounts an org chose for reminders, and leaves its notice untouched when the gateway is silent.
 export const INBOX_RULES: Rule[] = [
+  stockCountDueRule,
   appointmentOverdueRule,
   visitUnpaidRule,
   shiftOpenAfterHoursRule,
